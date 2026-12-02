@@ -2,11 +2,319 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8">
-  <title>테스트</title>
+  <title>Parser 테스트</title>
+  <style>
+    body { font-family: monospace; padding: 1rem; background: #1e1e1e; color: #d4d4d4; }
+    h1 { color: #9cdcfe; margin-bottom: 0.5rem; }
+    .suite { margin: 1rem 0; }
+    .suite-title { color: #dcdcaa; font-weight: bold; margin-bottom: 0.4rem; }
+    .pass { color: #6a9955; }
+    .fail { color: #f44747; }
+    .summary { margin-top: 1.5rem; font-size: 1.1rem; }
+  </style>
 </head>
 <body>
-  <!-- Step 2에서 작성: parser.js, classifier.js 단위 테스트 -->
+  <h1>Parser 단위 테스트</h1>
+  <div id="output"></div>
+
   <script src="../js/parser.js"></script>
-  <script src="../js/classifier.js"></script>
+  <script>
+  (function () {
+    const results = [];
+
+    function assert(description, actual, expected) {
+      const pass = JSON.stringify(actual) === JSON.stringify(expected);
+      results.push({ description, pass, actual, expected });
+    }
+
+    function assertEq(description, actual, expected) {
+      const pass = actual === expected;
+      results.push({ description, pass, actual, expected });
+    }
+
+    // --- helpers ---
+    function makeUserString(content, sessionId, timestamp) {
+      return JSON.stringify({
+        type: 'user',
+        message: { role: 'user', content: content },
+        sessionId: sessionId || 's1',
+        timestamp: timestamp || '2026-01-01T00:00:00.000Z',
+      });
+    }
+
+    function makeToolResult(toolUseId, content, isError) {
+      return JSON.stringify({
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: toolUseId, content: content, is_error: isError || false }],
+        },
+        sessionId: 's1',
+        timestamp: '2026-01-01T00:01:00.000Z',
+      });
+    }
+
+    function makeAssistant(text, msgId, usage) {
+      return JSON.stringify({
+        type: 'assistant',
+        message: {
+          role: 'assistant',
+          id: msgId || 'msg_1',
+          content: [{ type: 'text', text: text }],
+          usage: usage || { input_tokens: 100, output_tokens: 50, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+        },
+        sessionId: 's1',
+        timestamp: '2026-01-01T00:00:30.000Z',
+      });
+    }
+
+    function makeToolUse(id, name, input, msgId) {
+      return JSON.stringify({
+        type: 'assistant',
+        message: {
+          role: 'assistant',
+          id: msgId || 'msg_2',
+          content: [{ type: 'tool_use', id: id, name: name, input: input }],
+          usage: { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+        },
+        sessionId: 's1',
+        timestamp: '2026-01-01T00:00:45.000Z',
+      });
+    }
+
+    // ===== Suite 1: parseJsonl =====
+    {
+      const title = 'parseJsonl';
+
+      // Basic parsing
+      const lines = [makeUserString('hello'), makeUserString('world')].join('\n');
+      const { entries, skippedLines } = Parser.parseJsonl(lines);
+      assertEq(`${title}: parses valid lines`, entries.length, 2);
+      assertEq(`${title}: skipped = 0 for valid input`, skippedLines, 0);
+
+      // Broken line is skipped
+      const withBroken = [makeUserString('ok'), '{broken json', makeUserString('also ok')].join('\n');
+      const r2 = Parser.parseJsonl(withBroken);
+      assertEq(`${title}: skipped broken line`, r2.skippedLines, 1);
+      assertEq(`${title}: valid entries still parsed`, r2.entries.length, 2);
+
+      // Empty input
+      const r3 = Parser.parseJsonl('');
+      assertEq(`${title}: empty input → 0 entries`, r3.entries.length, 0);
+      assertEq(`${title}: empty input → 0 skipped`, r3.skippedLines, 0);
+
+      // Blank lines ignored
+      const withBlanks = [makeUserString('a'), '', '   ', makeUserString('b')].join('\n');
+      const r4 = Parser.parseJsonl(withBlanks);
+      assertEq(`${title}: blank lines ignored`, r4.entries.length, 2);
+    }
+
+    // ===== Suite 2: buildTurns – basic turn splitting =====
+    {
+      const title = 'buildTurns';
+
+      const lines = [
+        makeUserString('첫 번째 프롬프트'),
+        makeAssistant('응답1', 'msg_a'),
+        makeUserString('두 번째 프롬프트'),
+        makeAssistant('응답2', 'msg_b'),
+      ].join('\n');
+      const { entries } = Parser.parseJsonl(lines);
+      const turns = Parser.buildTurns(entries);
+
+      assertEq(`${title}: 2 turns from 2 prompts`, turns.length, 2);
+      assertEq(`${title}: first promptText`, turns[0].promptText, '첫 번째 프롬프트');
+      assertEq(`${title}: second promptText`, turns[1].promptText, '두 번째 프롬프트');
+      assertEq(`${title}: response text in turn1`, turns[0].responseTexts[0], '응답1');
+    }
+
+    // ===== Suite 3: tool_result rows do NOT start a new turn =====
+    {
+      const title = 'buildTurns – tool_result not a new turn';
+
+      const lines = [
+        makeUserString('프롬프트'),
+        makeToolUse('tu_1', 'Read', { file_path: 'foo.js' }, 'msg_x'),
+        makeToolResult('tu_1', 'file content here'),
+        makeAssistant('done', 'msg_y'),
+      ].join('\n');
+      const { entries } = Parser.parseJsonl(lines);
+      const turns = Parser.buildTurns(entries);
+
+      assertEq(`${title}: still 1 turn`, turns.length, 1);
+      assertEq(`${title}: 1 tool captured`, turns[0].tools.length, 1);
+      assertEq(`${title}: 1 tool result`, turns[0].toolResults.length, 1);
+      assertEq(`${title}: tool name`, turns[0].tools[0].name, 'Read');
+      assertEq(`${title}: toolResult not error`, turns[0].toolResults[0].isError, false);
+    }
+
+    // ===== Suite 4: meta lines (slash commands) do NOT start a new turn =====
+    {
+      const title = 'buildTurns – meta lines skipped';
+
+      const metaLines = [
+        '<local-command-caveat>...</local-command-caveat>',
+        '<command-name>/login</command-name>',
+        '<local-command-stdout>Login successful</local-command-stdout>',
+      ];
+      const lines = [
+        makeUserString('실제 프롬프트'),
+        ...metaLines.map(m => makeUserString(m)),
+        makeAssistant('응답'),
+      ].join('\n');
+      const { entries } = Parser.parseJsonl(lines);
+      const turns = Parser.buildTurns(entries);
+
+      assertEq(`${title}: 1 turn despite meta lines`, turns.length, 1);
+      assertEq(`${title}: correct promptText`, turns[0].promptText, '실제 프롬프트');
+    }
+
+    // ===== Suite 5: token deduplication by message.id =====
+    {
+      const title = 'buildTurns – token dedup by message.id';
+
+      const usage = { input_tokens: 100, output_tokens: 50, cache_creation_input_tokens: 200, cache_read_input_tokens: 300 };
+
+      // Same message.id appears twice (thinking + text blocks of same message)
+      const thinking = JSON.stringify({
+        type: 'assistant',
+        message: {
+          role: 'assistant', id: 'msg_dup',
+          content: [{ type: 'thinking', thinking: '...' }],
+          usage,
+        },
+        sessionId: 's1', timestamp: '2026-01-01T00:00:30.000Z',
+      });
+      const text = JSON.stringify({
+        type: 'assistant',
+        message: {
+          role: 'assistant', id: 'msg_dup',
+          content: [{ type: 'text', text: '결과' }],
+          usage,
+        },
+        sessionId: 's1', timestamp: '2026-01-01T00:00:31.000Z',
+      });
+
+      const lines = [makeUserString('질문'), thinking, text].join('\n');
+      const { entries } = Parser.parseJsonl(lines);
+      const turns = Parser.buildTurns(entries);
+
+      assertEq(`${title}: 1 turn`, turns.length, 1);
+      assertEq(`${title}: input counted once (not doubled)`, turns[0].tokens.input, 100);
+      assertEq(`${title}: output counted once`, turns[0].tokens.output, 50);
+      assertEq(`${title}: cacheCreate counted once`, turns[0].tokens.cacheCreate, 200);
+      assertEq(`${title}: cacheRead counted once`, turns[0].tokens.cacheRead, 300);
+      // text block still collected despite dedup
+      assertEq(`${title}: response text collected`, turns[0].responseTexts[0], '결과');
+    }
+
+    // ===== Suite 6: image prompt (array content with text + image blocks) =====
+    {
+      const title = 'buildTurns – image prompt';
+
+      const imagePrompt = JSON.stringify({
+        type: 'user',
+        isSidechain: false,
+        message: {
+          role: 'user',
+          content: [
+            { type: 'text', text: '이 이미지를 설명해 줘' },
+            { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'abc' } },
+          ],
+        },
+        sessionId: 's1',
+        timestamp: '2026-01-01T00:00:00.000Z',
+      });
+
+      const { entries } = Parser.parseJsonl(imagePrompt);
+      const turns = Parser.buildTurns(entries);
+
+      assertEq(`${title}: 1 turn from image prompt`, turns.length, 1);
+      assertEq(`${title}: promptText from text block`, turns[0].promptText, '이 이미지를 설명해 줘');
+      assertEq(`${title}: hasImage = true`, turns[0].hasImage, true);
+    }
+
+    // ===== Suite 7: isSidechain / isMeta lines do NOT start a new turn =====
+    {
+      const title = 'buildTurns – isSidechain/isMeta skipped';
+
+      const sidechain = JSON.stringify({
+        type: 'user', isSidechain: true,
+        message: { role: 'user', content: '사이드체인 메시지' },
+        sessionId: 's1', timestamp: '2026-01-01T00:00:10.000Z',
+      });
+      const meta = JSON.stringify({
+        type: 'user', isMeta: true,
+        message: { role: 'user', content: '메타 메시지' },
+        sessionId: 's1', timestamp: '2026-01-01T00:00:20.000Z',
+      });
+      const real = makeUserString('진짜 프롬프트');
+
+      const { entries } = Parser.parseJsonl([sidechain, meta, real].join('\n'));
+      const turns = Parser.buildTurns(entries);
+
+      assertEq(`${title}: 1 turn despite sidechain+meta before it`, turns.length, 1);
+      assertEq(`${title}: promptText is from real entry`, turns[0].promptText, '진짜 프롬프트');
+    }
+
+    // ===== Suite 9: summarize =====
+    {
+      const title = 'summarize';
+
+      const lines = [
+        makeUserString('p1', 'sess1', '2026-01-01T10:00:00.000Z'),
+        makeAssistant('r1', 'msg_s1', { input_tokens: 100, output_tokens: 40, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }),
+        makeUserString('p2', 'sess1', '2026-01-01T11:00:00.000Z'),
+        makeAssistant('r2', 'msg_s2', { input_tokens: 200, output_tokens: 60, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }),
+      ].join('\n');
+      const { entries } = Parser.parseJsonl(lines);
+      const turns = Parser.buildTurns(entries);
+      const s = Parser.summarize(turns);
+
+      assertEq(`${title}: promptCount`, s.promptCount, 2);
+      assertEq(`${title}: sessionCount`, s.sessionCount, 1);
+      assertEq(`${title}: tokens.input summed`, s.tokens.input, 300);
+      assertEq(`${title}: tokens.output summed`, s.tokens.output, 100);
+      assertEq(`${title}: startTime`, s.startTime, '2026-01-01T10:00:00.000Z');
+
+      // empty
+      const empty = Parser.summarize([]);
+      assertEq(`${title}: empty → promptCount 0`, empty.promptCount, 0);
+    }
+
+    // ===== Render results =====
+    const out = document.getElementById('output');
+    const suites = {};
+    for (const r of results) {
+      const suite = r.description.split(':')[0];
+      if (!suites[suite]) suites[suite] = [];
+      suites[suite].push(r);
+    }
+
+    let totalPass = 0, totalFail = 0;
+    for (const [suite, cases] of Object.entries(suites)) {
+      const div = document.createElement('div');
+      div.className = 'suite';
+      div.innerHTML = `<div class="suite-title">${suite}</div>`;
+      for (const c of cases) {
+        const line = document.createElement('div');
+        line.className = c.pass ? 'pass' : 'fail';
+        line.textContent = (c.pass ? '✓' : '✗') + ' ' + c.description.split(':').slice(1).join(':').trim();
+        if (!c.pass) {
+          line.textContent += `  →  expected: ${JSON.stringify(c.expected)}  got: ${JSON.stringify(c.actual)}`;
+        }
+        div.appendChild(line);
+        c.pass ? totalPass++ : totalFail++;
+      }
+      out.appendChild(div);
+    }
+
+    const summary = document.createElement('div');
+    summary.className = 'summary';
+    summary.style.color = totalFail === 0 ? '#6a9955' : '#f44747';
+    summary.textContent = `${totalPass} passed, ${totalFail} failed`;
+    out.appendChild(summary);
+  })();
+  </script>
 </body>
 </html>

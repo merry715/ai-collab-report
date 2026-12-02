@@ -78,16 +78,18 @@ README 맨 앞에도 이 표를 줄여서 넣어 "로그 변환기 아니냐"는
 
 **입력 데이터**
 
-Claude Code는 세션 기록을 `~/.claude/projects/<프로젝트 경로>/<세션 ID>.jsonl`에 한 줄에 JSON 하나씩 저장한다. 사용할 필드는 아래와 같다. 정확한 필드 이름과 구조는 Step 1에서 실제 파일을 열어 확인하고, 다르면 이 표를 고친다.
+Claude Code는 세션 기록을 `~/.claude/projects/<프로젝트 경로>/<세션 ID>.jsonl`에 한 줄에 JSON 하나씩 저장한다. Step 1에서 실제 파일을 열어 확인한 필드 목록은 아래와 같다.
 
 | 필드 | 쓰는 곳 |
 | --- | --- |
-| `type` (user, assistant 등) | 사용자 프롬프트와 AI 응답 구분 |
+| `type` (`user`, `assistant`, `permission-mode`, `file-history-snapshot`, `attachment`, `ai-title`, `last-prompt`, `system`) | 사용자 프롬프트와 AI 응답 구분. `user`·`assistant` 외 타입은 파서에서 무시한다. |
 | `timestamp`, `sessionId`, `gitBranch` | 시간순 정렬, 세션 구분 |
+| `type: "user"` 의 `message.content` | 문자열이면 사용자 프롬프트(단, `<local-command-caveat>`, `<command-name>` 등 XML 태그로 시작하는 메타 줄은 프롬프트로 세지 않음). 배열이면 tool_result 묶음. |
 | `message.content`의 text 블록 | 프롬프트 원문, 응답 요약 |
 | `message.content`의 tool_use 블록 (`name`, `input`) | 사용한 도구, 수정한 파일, 실행한 명령 |
-| tool_result 블록 (`is_error`, 출력) | 실행 실패 여부, 커밋 해시 |
-| `message.usage` | 입력·출력·캐시 토큰 |
+| tool_result 블록 (`tool_use_id`, `is_error`, `content`) | 실행 실패 여부, 커밋 해시 |
+| `message.id` | 같은 ID가 최대 15회 반복(thinking·text·tool_use 블록이 별도 줄로 저장됨). 토큰은 ID당 한 번만 집계. |
+| `message.usage.input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens` | 입력·출력·캐시 생성·캐시 읽기 토큰 (usage에 `server_tool_use`, `cache_creation`(nested), `inference_geo`, `iterations`, `speed` 등 추가 필드가 있으나 현재 사용하지 않음) |
 
 **턴 나누기**: 사용자가 직접 쓴 프롬프트 하나부터 다음 프롬프트 직전까지를 한 턴으로 본다. 도구 실행 결과로 들어온 user 줄과 슬래시 명령 같은 메타 줄은 프롬프트로 세지 않는다.
 
