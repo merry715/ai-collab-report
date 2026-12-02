@@ -1,11 +1,14 @@
 (function () {
   'use strict';
 
+  // ── 셸 도구 목록 ───────────────────────────────────────────────────────────
+  const SHELL_TOOLS = ['Bash', 'PowerShell'];
+
   // ── 요청 동사 (position-based, 텍스트에서 가장 먼저 나타나는 동사로 단계 결정) ────
   const REQUEST_VERB_RULES = [
     {
       stage: '구현',
-      verbs: ['만들어', '추가해', '구현해', '작성해', '넣어'],
+      verbs: ['만들어', '추가해', '구현해', '작성해', '넣어', '진행해', '마무리해', '완성해'],
       engRe: null,
     },
     {
@@ -25,12 +28,15 @@
     },
   ];
 
-  // ── 미래 의도 표현 → 계획 ────────────────────────────────────────────────────
+  // ── 승인 표현 ("응 진행해", "좋아 계속해" 등) → 기타 ────────────────────
+  const APPROVAL_ONLY_RE = /^(응|네|예|좋아|알겠어|오케이|ok|ㅇㅋ)[,.]?\s*(진행해\s*줘?[.!]?|계속해\s*줘?[.!]?|마무리해\s*줘?[.!]?|완성해\s*줘?[.!]?)?$/i;
+
+  // ── 미래 의도 표현 → 계획 (첫 문장에서만 적용) ─────────────────────────
   // "만들 거야", "하려고 해", "할 예정" 같은 의도 표현
   const INTENTION_RE = /[가-힣]+\s*(거야|려고\s*해|할\s*예정|하려\s*함)/;
 
   // ── 문서 대상 (README, CHANGELOG, docs/*.md) → 기타 ────────────────────────
-  // 예외: 동사가 "구현해"이면 구현으로 유지
+  // 동사가 있는 문장 안에서만 체크
   const DOC_TARGET_RE = /README(?:\.md)?|CHANGELOG(?:\.md)?|docs\/[^\s]+\.md/i;
 
   // ── 의사결정 지점 키워드 ────────────────────────────────────────────────────
@@ -49,6 +55,24 @@
   function containsKeyword(text, keywords) {
     const lower = text.toLowerCase();
     return keywords.some(kw => lower.includes(kw.toLowerCase()));
+  }
+
+  // "." 뒤에 공백이 오거나, !, ?, 줄바꿈을 문장 경계로 본다.
+  // "README.md", "docs/PRD.md" 같은 파일명 내부 점은 경계로 보지 않는다.
+  const SENT_BOUNDARY_RE = /[!?。\n]|\.\s/;
+  const SENT_SPLIT_RE = /[!?。\n]+|\.\s+/;
+
+  function extractFirstSentence(text) {
+    const idx = text.search(SENT_BOUNDARY_RE);
+    return idx >= 2 ? text.slice(0, idx).trim() : text.slice(0, 200).trim();
+  }
+
+  function findSentenceWithVerb(text, verb) {
+    const sents = text.split(SENT_SPLIT_RE);
+    for (const s of sents) {
+      if (s.includes(verb)) return s;
+    }
+    return text;
   }
 
   /**
@@ -91,8 +115,8 @@
     return [...fileSet];
   }
 
-  function hasBashExec(tools) {
-    return tools.some(t => t.name === 'Bash');
+  function hasShellExec(tools) {
+    return tools.some(t => SHELL_TOOLS.includes(t.name));
   }
 
   function extractCommits(tools, toolResults, userCommands) {
@@ -116,7 +140,7 @@
     }
 
     for (const tool of tools) {
-      if (tool.name !== 'Bash') continue;
+      if (!SHELL_TOOLS.includes(tool.name)) continue;
       const cmd = (tool.input && (tool.input.command || tool.input.cmd)) || '';
       if (!cmd.includes('git commit')) continue;
       const result = toolResults.find(r => r.toolUseId === tool.id);
@@ -134,17 +158,20 @@
   function detectDecision(turn, prevTurn) {
     const reasons = [];
 
-    if (containsKeyword(turn.promptText, DECISION_KEYWORDS)) {
-      reasons.push('방향 전환 키워드 감지');
+    const lowerText = turn.promptText.toLowerCase();
+    const matched = DECISION_KEYWORDS.filter(kw => lowerText.includes(kw.toLowerCase()));
+    if (matched.length > 0) {
+      reasons.push("방향 전환 표현 " + matched.map(k => "'" + k + "'").join(', '));
     }
     if (prevTurn && prevTurn.interrupted) {
-      reasons.push('직전 턴 중단(interrupted)');
+      reasons.push('직전 턴 중단');
     }
     for (const tool of turn.tools) {
-      if (tool.name === 'Bash') {
+      if (SHELL_TOOLS.includes(tool.name)) {
         const cmd = (tool.input && (tool.input.command || tool.input.cmd)) || '';
-        if (DECISION_GIT_RE.test(cmd)) {
-          reasons.push('git reset/revert/checkout 명령');
+        const m = DECISION_GIT_RE.exec(cmd);
+        if (m) {
+          reasons.push('git ' + m[1] + ' 명령');
           break;
         }
       }
@@ -152,46 +179,64 @@
 
     return {
       isDecision: reasons.length > 0,
-      decisionReason: reasons.join('; ') || '',
+      decisionReason: reasons.join(' + ') || '',
     };
   }
 
   function classifyStage(turn, prevTurn, editedFiles) {
     const text = turn.promptText;
+    const firstSentence = extractFirstSentence(text);
     const hasEdits = editedFiles.length > 0;
-    const hasBash = hasBashExec(turn.tools);
-    const prevHadError = prevTurn
-      ? prevTurn.toolResults.some(r => r.isError)
-      : false;
+    const hasShell = hasShellExec(turn.tools);
 
-    // 행동 신호: 직전 턴 명령 실패 → 오류 수정 (최우선)
-    if (prevHadError) {
-      return { stage: '오류 수정', stageReason: '직전 턴 명령 실패(is_error)' };
+    // 직전 턴 셸 명령 실패 여부 (Read/Edit 실패는 무시)
+    let prevHadShellError = false;
+    if (prevTurn) {
+      const shellToolIds = new Set(
+        prevTurn.tools.filter(t => SHELL_TOOLS.includes(t.name)).map(t => t.id)
+      );
+      prevHadShellError = prevTurn.toolResults.some(
+        r => r.isError && shellToolIds.has(r.toolUseId)
+      );
     }
 
-    // 미래 의도 표현 → 계획 ("만들 거야", "하려고 해" 등)
-    const intentionMatch = INTENTION_RE.exec(text);
+    // 미래 의도 표현 → 계획 (첫 문장에서만)
+    const intentionMatch = INTENTION_RE.exec(firstSentence);
     if (intentionMatch) {
       return { stage: '계획', stageReason: '미래 의도 표현 "' + intentionMatch[0].trim() + '"' };
     }
 
-    // 가장 앞에 나타나는 요청 동사로 단계 결정
-    const verbResult = findFirstRequestVerb(text);
+    // 첫 문장에서 먼저 요청 동사 탐색, 없으면 전체에서
+    let verbResult = findFirstRequestVerb(firstSentence);
+    let verbFromFirst = !!verbResult;
+    if (!verbResult) verbResult = findFirstRequestVerb(text);
 
     if (verbResult) {
-      // 문서 대상(README.md 등) + 동사 ≠ "구현해" → 기타 (문서 정리)
-      const docMatch = DOC_TARGET_RE.exec(text);
+      // 승인 표현("응 진행해") → 기타
+      if (APPROVAL_ONLY_RE.test(firstSentence.trim())) {
+        return { stage: '기타', stageReason: '승인 표현 (단순 동의)' };
+      }
+
+      // 문서 대상 체크: 동사가 있는 문장 안에서만
+      const verbSentence = findSentenceWithVerb(text, verbResult.verb);
+      const docMatch = DOC_TARGET_RE.exec(verbSentence);
       if (docMatch && verbResult.verb !== '구현해') {
         return { stage: '기타', stageReason: '문서 내용 정리 (대상: ' + docMatch[0] + ')' };
       }
+
       return { stage: verbResult.stage, stageReason: '요청 동사 "' + verbResult.verb + '"' };
     }
 
-    // 행동 신호 (동사 없을 때 fallback)
+    // 동사 없을 때: 셸 명령 실패 → 오류 수정
+    if (prevHadShellError) {
+      return { stage: '오류 수정', stageReason: '직전 턴 셸 명령 실패(is_error)' };
+    }
+
+    // 행동 신호 fallback
     if (hasEdits) {
       return { stage: '구현', stageReason: 'Edit/Write 파일 수정' };
     }
-    if (hasBash && !hasEdits) {
+    if (hasShell && !hasEdits) {
       return { stage: '검증', stageReason: '실행 명령만 있고 파일 수정 없음' };
     }
 

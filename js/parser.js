@@ -1,6 +1,8 @@
 (function () {
   'use strict';
 
+  const SHELL_TOOLS = ['Bash', 'PowerShell'];
+
   // System-injected user message patterns that are NOT real user prompts
   const META_TAG_RE = /^<(local-command-caveat|command-name|command-message|local-command-stdout|local-command-stderr|system-reminder)/;
   const INTERRUPTED_RE = /^\[Request interrupted by user/;
@@ -140,7 +142,7 @@
             } else if (block.type === 'tool_use') {
               current.tools.push({ id: block.id, name: block.name, input: block.input });
               // Link first Bash tool_use to pending user command
-              if (block.name === 'Bash' && pendingUCIndex !== null) {
+              if (SHELL_TOOLS.includes(block.name) && pendingUCIndex !== null) {
                 current.userCommands[pendingUCIndex]._toolUseId = block.id;
                 pendingUCIndex = null;
               }
