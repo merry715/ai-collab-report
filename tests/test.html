@@ -20,6 +20,7 @@
   <script src="../js/parser.js"></script>
   <script src="../js/classifier.js"></script>
   <script src="../js/diagnostics.js"></script>
+  <script src="../js/export.js"></script>
   <script>
   (function () {
     const results = [];
@@ -962,6 +963,200 @@
       assertEq(`${title}: s1 callCount`, r.sessionSummaries[0].callCount, 5);
       assertEq(`${title}: s1 maxContext`, r.sessionSummaries[0].maxContext, 800);
       assertEq(`${title}: s2 turnCount`, r.sessionSummaries[1].turnCount, 1);
+    }
+
+    // ===== Suite E1: mask – 경로 가리기 =====
+    {
+      const title = 'Exporter.mask – 경로';
+
+      assertEq(`${title}: Windows 경로 사용자명 → <user>`,
+        Exporter.mask('C:\\Users\\testuser\\file.js'),
+        'C:\\Users\\<user>\\file.js');
+
+      assertEq(`${title}: 소문자 c:`,
+        Exporter.mask('c:\\users\\alice\\doc.txt'),
+        'c:\\users\\<user>\\doc.txt');
+
+      assertEq(`${title}: 슬래시 구분자`,
+        Exporter.mask('C:/Users/bob/readme.md'),
+        'C:/Users/<user>/readme.md');
+
+      assertEq(`${title}: Unix /Users/`,
+        Exporter.mask('/Users/charlie/project/main.js'),
+        '/Users/<user>/project/main.js');
+
+      assertEq(`${title}: /home/`,
+        Exporter.mask('/home/david/app.py'),
+        '/home/<user>/app.py');
+
+      assertEq(`${title}: 경로 외 동일 사용자명도 치환`,
+        Exporter.mask('C:\\Users\\testuser\\file.js — testuser'),
+        'C:\\Users\\<user>\\file.js — <user>');
+
+      assertEq(`${title}: 경로 없으면 치환 안 함`,
+        Exporter.mask('no path here, just normal text'),
+        'no path here, just normal text');
+    }
+
+    // ===== Suite E2: mask – API 키·이메일 =====
+    {
+      const title = 'Exporter.mask – API 키·이메일';
+
+      assertEq(`${title}: sk- 키`,
+        Exporter.mask('key: sk-ant-api03-xxxxxxxxxxxxxxxxxxxxxxxxxxx'),
+        'key: [가려짐]');
+
+      assertEq(`${title}: ghp_ 키`,
+        Exporter.mask('ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef'),
+        '[가려짐]');
+
+      assertEq(`${title}: github_pat_ 키`,
+        Exporter.mask('github_pat_ABCDEFGHIJKLMNOPQRSTUVWXYZ12345'),
+        '[가려짐]');
+
+      assertEq(`${title}: AKIA 키`,
+        Exporter.mask('AKIAIOSFODNN7EXAMPLE'),
+        '[가려짐]');
+
+      assertEq(`${title}: 이메일`,
+        Exporter.mask('contact: user@example.com'),
+        'contact: [이메일]');
+
+      assertEq(`${title}: null 그대로`,
+        Exporter.mask(null),
+        null);
+
+      assertEq(`${title}: undefined 그대로`,
+        Exporter.mask(undefined),
+        undefined);
+    }
+
+    // ===== Suite E3: mask – 이메일 먼저 치환 (이중 가림 방지) =====
+    {
+      const title = 'Exporter.mask – 순서';
+
+      // 이메일에 포함된 사용자명: 이메일이 먼저 [이메일]로 치환되면 username 치환 불필요
+      const result = Exporter.mask('C:\\Users\\tester\\path and tester@mail.com');
+      assertEq(`${title}: 이메일 먼저 치환 후 username 대체`,
+        result, 'C:\\Users\\<user>\\path and [이메일]');
+    }
+
+    // ===== Suite E4: mask – extraNames 추가 지정 =====
+    {
+      const title = 'Exporter.mask – extraNames';
+
+      assertEq(`${title}: extraNames 에 포함된 단어 치환`,
+        Exporter.mask('grep -E "testuser123"', ['testuser123']),
+        'grep -E "<user>"');
+
+      assertEq(`${title}: extraNames 미포함 단어는 치환 안 함`,
+        Exporter.mask('grep -E "testuser123"', []),
+        'grep -E "testuser123"');
+
+      // 부분 문자열 (단어 경계 없음)
+      assertEq(`${title}: 접두사 포함 부분 문자열 치환 (btestuser123)`,
+        Exporter.mask('btestuser123 is here', ['testuser123']),
+        'b<user> is here');
+
+      assertEq(`${title}: 삽입 부분 문자열 치환 (xtestuser123x)`,
+        Exporter.mask('xtestuser123x is here', ['testuser123']),
+        'x<user>x is here');
+
+      // 대소문자 무시
+      assertEq(`${title}: 대문자도 치환`,
+        Exporter.mask('TESTUSER123 uppercase', ['testuser123']),
+        '<user> uppercase');
+
+      // 정규식 패턴 문자열 안에 삽입된 경우 (실제 문제 재현)
+      assertEq(`${title}: 정규식 패턴 문자열 안 부분 문자열 치환`,
+        Exporter.mask('"\\\\btestuser123\\\\b"', ['testuser123']),
+        '"\\\\b<user>\\\\b"');
+    }
+
+    // ===== Suite E5: extractAllUsernames =====
+    {
+      const title = 'Exporter.extractAllUsernames';
+
+      const turns = [
+        { promptText: 'C:\\Users\\alice\\project 를 열어줘', responseTexts: [], editedFiles: [], commits: [] },
+        { promptText: '다음 단계', responseTexts: ['C:/Users/bob/readme.md 수정'], editedFiles: ['C:/Users/bob/readme.md'], commits: [] },
+      ];
+      const names = Exporter.extractAllUsernames(turns);
+      assertEq(`${title}: alice 감지`, names.includes('alice'), true);
+      assertEq(`${title}: bob 감지`, names.includes('bob'), true);
+      assertEq(`${title}: 2개 감지`, names.length, 2);
+    }
+
+    // ===== Suite E6: dedupeCommits =====
+    {
+      const title = 'Exporter.dedupeCommits';
+
+      const turns = [
+        { commits: [{ hash: 'abc1234', message: 'Step 1' }, { hash: 'def5678', message: 'Step 2' }] },
+        { commits: [{ hash: 'abc1234', message: 'Step 1: 더 긴 메시지' }] },
+        { commits: [{ hash: 'def5678', message: 'Step 2' }] },
+      ];
+      const result = Exporter.dedupeCommits(turns);
+      assertEq(`${title}: 7→중복 제거 2개`, result.length, 2);
+      assertEq(`${title}: abc1234 긴 메시지 선택`, result.find(c => c.hash === 'abc1234').message, 'Step 1: 더 긴 메시지');
+      assertEq(`${title}: def5678 유지`, result.find(c => c.hash === 'def5678').message, 'Step 2');
+    }
+
+    // ===== Suite E7: ISO 날짜 형식 =====
+    {
+      const title = 'Exporter – ISO 날짜';
+
+      const turns = [
+        {
+          promptText: '테스트',
+          timestamp: '2026-01-15T09:30:00.000Z',
+          stage: '구현',
+          isDecision: false,
+          stageModified: false,
+          responseTexts: [],
+          editedFiles: [],
+          commits: [],
+          tokens: { input: 100, output: 50, cacheCreate: 0, cacheRead: 0 },
+          peakContext: 500,
+          stageReason: '테스트',
+          sessionId: 's1',
+        },
+      ];
+      const md = Exporter.toMarkdown(turns, null, { applyMask: false });
+      assertEq(`${title}: 날짜 형식 YYYY-MM-DD 포함`, md.includes('2026-01-15'), true);
+      assertEq(`${title}: 슬래시 형식(1/15) 미포함`, md.includes('1/15'), false);
+    }
+
+    // ===== Suite C8b: classifier – 커밋 해시 중복 제거 (Map 기반) =====
+    {
+      const title = 'Classifier – 커밋 해시 중복 제거';
+
+      function makeBashTool2(id, command) {
+        return JSON.stringify({
+          type: 'assistant',
+          message: {
+            role: 'assistant', id: 'msg_' + id,
+            content: [{ type: 'tool_use', id: id, name: 'Bash', input: { command } }],
+            usage: { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+          },
+          sessionId: 's1', timestamp: '2026-01-01T00:02:00.000Z',
+        });
+      }
+
+      const lines = [
+        makeUserString('커밋해 줘'),
+        makeBashTool2('b1', 'git commit -m "짧은"'),
+        makeToolResult('b1', '[main ab12345] 짧은\n 2 files changed'),
+        makeBashTool2('b2', 'git commit --amend -m "짧은: 더 긴 메시지로 수정"'),
+        makeToolResult('b2', '[main ab12345] 짧은: 더 긴 메시지로 수정\n 2 files changed'),
+        makeUserString('다음 작업'),
+      ].join('\n');
+
+      const { entries } = Parser.parseJsonl(lines);
+      const turns = Parser.buildTurns(entries);
+      const classified = Classifier.classifyTurns(turns);
+      assertEq(`${title}: 같은 해시 중복 제거`, classified[0].commits.length, 1);
+      assertEq(`${title}: 더 긴 메시지 선택`, classified[0].commits[0].message, '짧은: 더 긴 메시지로 수정');
     }
 
     // ===== Render results =====

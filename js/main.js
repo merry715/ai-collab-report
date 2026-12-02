@@ -42,12 +42,10 @@
   function renderAll() {
     var summary = Parser.summarize(classifiedTurns);
     var allFiles = new Set();
-    var allCommits = [];
-
     classifiedTurns.forEach(function (t) {
       (t.editedFiles || []).forEach(function (f) { allFiles.add(f); });
-      allCommits = allCommits.concat(t.commits || []);
     });
+    var allCommits = Exporter.dedupeCommits(classifiedTurns);
 
     var totalTokens = summary.tokens.input + summary.tokens.output +
                       summary.tokens.cacheCreate + summary.tokens.cacheRead;
@@ -67,17 +65,18 @@
     Render.renderDiagnostics(classifiedTurns, diagResult);
     Render.renderPatternBadge(diagResult.patterns.length);
 
+    initExportTab(classifiedTurns, diagResult);
+
     Render.renderTimeline(classifiedTurns, function onStageChange(idx, newStage) {
       classifiedTurns[idx].stage = newStage;
       classifiedTurns[idx].stageModified = true;
       // 요약 탭의 비율 막대 갱신
       var s2 = Parser.summarize(classifiedTurns);
       var f2 = new Set();
-      var c2 = [];
       classifiedTurns.forEach(function (t) {
         (t.editedFiles || []).forEach(function (f) { f2.add(f); });
-        c2 = c2.concat(t.commits || []);
       });
+      var c2 = Exporter.dedupeCommits(classifiedTurns);
       Render.renderSummary(classifiedTurns, {
         startTime:    s2.startTime,
         endTime:      s2.endTime,
@@ -153,6 +152,56 @@
     dropZone.classList.remove('dragover');
     readFiles(e.dataTransfer.files);
   });
+
+  // ── 내보내기 탭 ────────────────────────────────────────────────────────────
+
+  function initExportTab(turns, diagResult) {
+    var container = document.getElementById('tab-export');
+    container.innerHTML =
+      '<div class="export-panel">' +
+        '<div class="export-controls">' +
+          '<label class="mask-label">' +
+            '<input type="checkbox" id="mask-checkbox" checked> 민감 정보 가리기' +
+          '</label>' +
+          '<button id="export-md-btn" class="btn-primary">Markdown 내려받기</button>' +
+          '<button id="export-html-btn" class="btn-secondary">HTML 내려받기</button>' +
+        '</div>' +
+        '<pre id="export-preview" class="export-preview"></pre>' +
+      '</div>';
+
+    function getOptions() {
+      return { applyMask: document.getElementById('mask-checkbox').checked };
+    }
+
+    function updatePreview() {
+      document.getElementById('export-preview').textContent =
+        Exporter.toMarkdown(turns, diagResult, getOptions());
+    }
+
+    function download(filename, content, mime) {
+      var blob = new Blob([content], { type: mime + ';charset=utf-8;' });
+      var url  = URL.createObjectURL(blob);
+      var a    = document.createElement('a');
+      a.href     = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    }
+
+    document.getElementById('mask-checkbox').addEventListener('change', updatePreview);
+    document.getElementById('export-md-btn').addEventListener('click', function () {
+      download('AI_COLLAB_LOG.md',
+        Exporter.toMarkdown(turns, diagResult, getOptions()), 'text/markdown');
+    });
+    document.getElementById('export-html-btn').addEventListener('click', function () {
+      download('AI_COLLAB_LOG.html',
+        Exporter.toHtml(turns, diagResult, getOptions()), 'text/html');
+    });
+
+    updatePreview();
+  }
 
   // ── 처음으로 ───────────────────────────────────────────────────────────────
 

@@ -12,27 +12,30 @@
 
   // ── 포맷 헬퍼 ──────────────────────────────────────────────────────────────
 
+  function isoDate(d) {
+    return d.getFullYear() + '-' +
+      String(d.getMonth() + 1).padStart(2, '0') + '-' +
+      String(d.getDate()).padStart(2, '0');
+  }
+
   function formatDuration(start, end) {
     if (!start) return { main: '알 수 없음', sub: null };
     var sd = new Date(start);
     var ed = end ? new Date(end) : sd;
-    var fmt = function (d) { return (d.getMonth() + 1) + '/' + d.getDate(); };
-    var sStr = fmt(sd);
-    var eStr = fmt(ed);
+    var sStr = isoDate(sd);
+    var eStr = isoDate(ed);
     return {
       main: sStr === eStr ? sStr : sStr + ' ~ ' + eStr,
-      sub: String(sd.getFullYear()),
+      sub: null,
     };
   }
 
   function formatTime(ts) {
     if (!ts) return '';
     var d = new Date(ts);
-    var mo = d.getMonth() + 1;
-    var da = d.getDate();
-    var hh = String(d.getHours()).padStart(2, '0');
-    var mm = String(d.getMinutes()).padStart(2, '0');
-    return mo + '/' + da + ' ' + hh + ':' + mm;
+    return isoDate(d) + ' ' +
+      String(d.getHours()).padStart(2, '0') + ':' +
+      String(d.getMinutes()).padStart(2, '0');
   }
 
   function formatTokens(n) {
@@ -508,9 +511,9 @@
     var XLAB_H  = 18;  // x축 레이블 높이
     var HEIGHT  = PAD_TOP + BAR_H + XLAB_H;
 
-    // 막대 폭: 기준 차트 폭 600px 기준으로 계산, 최대 40px
-    var REF_CHART_W = 600;
-    var BAR_W = Math.min(40, Math.max(4, Math.floor((REF_CHART_W - Math.max(0, n - 1) * GAP_W) / n)));
+    // 막대 폭: 카드 실제 폭 기반으로 계산, 최대 40px
+    var availW = Math.max(300, (document.body ? document.body.clientWidth : 600) - 80) - AXIS_W - PAD_R;
+    var BAR_W = Math.min(40, Math.max(4, Math.floor((availW - Math.max(0, n - 1) * GAP_W) / n)));
     var W = AXIS_W + n * BAR_W + Math.max(0, n - 1) * GAP_W + PAD_R;
 
     var maxCtx = 0;
@@ -533,6 +536,7 @@
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + HEIGHT);
     svg.setAttribute('width', '100%');
     svg.setAttribute('height', HEIGHT);
+    svg.setAttribute('preserveAspectRatio', 'xMinYMid meet');
     svg.style.display = 'block';
     svg.style.minWidth = Math.min(W, 320) + 'px';
 

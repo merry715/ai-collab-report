@@ -121,12 +121,16 @@
 
   function extractCommits(tools, toolResults, userCommands) {
     const commits = [];
-    const seenHashes = new Set();
+    const seenHashes = new Map();
 
     function pushCommit(hash, message) {
-      if (!seenHashes.has(hash)) {
-        seenHashes.add(hash);
-        commits.push({ hash, message });
+      const existing = seenHashes.get(hash);
+      if (!existing) {
+        const c = { hash, message };
+        seenHashes.set(hash, c);
+        commits.push(c);
+      } else if (message && message.length > (existing.message || '').length) {
+        existing.message = message;
       }
     }
 

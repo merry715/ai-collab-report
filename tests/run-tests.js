@@ -40,6 +40,8 @@ eval(fs.readFileSync(path.join(ROOT, 'js/parser.js'), 'utf8'));
 eval(fs.readFileSync(path.join(ROOT, 'js/classifier.js'), 'utf8'));
 // eslint-disable-next-line no-eval
 eval(fs.readFileSync(path.join(ROOT, 'js/diagnostics.js'), 'utf8'));
+// eslint-disable-next-line no-eval
+eval(fs.readFileSync(path.join(ROOT, 'js/export.js'), 'utf8'));
 
 const html = fs.readFileSync(path.join(__dirname, 'test.html'), 'utf8');
 const inlineScripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
