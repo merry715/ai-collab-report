@@ -14,10 +14,11 @@
   </style>
 </head>
 <body>
-  <h1>Parser 단위 테스트</h1>
+  <h1>Parser / Classifier 단위 테스트</h1>
   <div id="output"></div>
 
   <script src="../js/parser.js"></script>
+  <script src="../js/classifier.js"></script>
   <script>
   (function () {
     const results = [];
@@ -280,6 +281,272 @@
       // empty
       const empty = Parser.summarize([]);
       assertEq(`${title}: empty → promptCount 0`, empty.promptCount, 0);
+    }
+
+    // ===== Suite 8: parser – user command merging =====
+    {
+      const title = 'buildTurns – user commands';
+
+      function makeUserCmd(cmd) {
+        return JSON.stringify({
+          type: 'user',
+          message: { role: 'user', content: cmd },
+          sessionId: 's1',
+          timestamp: '2026-01-01T00:02:00.000Z',
+        });
+      }
+      function makeBashToolUse(id, command) {
+        return JSON.stringify({
+          type: 'assistant',
+          message: {
+            role: 'assistant', id: 'msg_' + id,
+            content: [{ type: 'tool_use', id: id, name: 'Bash', input: { command } }],
+            usage: { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+          },
+          sessionId: 's1', timestamp: '2026-01-01T00:02:10.000Z',
+        });
+      }
+
+      const lines = [
+        makeUserString('기능을 만들어 줘'),
+        makeAssistant('완료했습니다', 'msg_main'),
+        makeUserCmd('git add .'),
+        makeBashToolUse('bash_1', 'git add .'),
+        makeToolResult('bash_1', ''),
+        makeUserCmd('git commit -m "Step 1"'),
+        makeBashToolUse('bash_2', 'git commit -m "Step 1"'),
+        makeToolResult('bash_2', '[main ab12345] Step 1: 기능 구현\n 2 files changed'),
+        makeUserString('다음 기능'),
+      ].join('\n');
+
+      const { entries } = Parser.parseJsonl(lines);
+      const turns = Parser.buildTurns(entries);
+
+      assertEq(`${title}: git commands do not start new turns`, turns.length, 2);
+      assertEq(`${title}: 2 userCommands on turn 1`, turns[0].userCommands.length, 2);
+      assertEq(`${title}: first userCommand.command`, turns[0].userCommands[0].command, 'git add .');
+      assertEq(`${title}: second userCommand.command`, turns[0].userCommands[1].command, 'git commit -m "Step 1"');
+      assertEq(`${title}: commit output linked`, turns[0].userCommands[1].output !== null, true);
+      assertEq(`${title}: turn 2 has no userCommands`, turns[1].userCommands.length, 0);
+    }
+
+    // ===== Suite 8b: parser – user command edge cases =====
+    {
+      const title = 'buildTurns – user command edge cases';
+
+      // git commit with Korean message → still a user command
+      const lines1 = [
+        makeUserString('기능 구현해 줘'),
+        makeAssistant('완료', 'msg_ec1'),
+        JSON.stringify({ type: 'user', message: { role: 'user', content: 'git commit -m "Step 1: 기능 구현"' }, sessionId: 's1', timestamp: '2026-01-01T00:03:00.000Z' }),
+        makeAssistant('커밋 완료', 'msg_ec2'),
+        makeUserString('다음 작업'),
+      ].join('\n');
+      const { entries: e1 } = Parser.parseJsonl(lines1);
+      const t1 = Parser.buildTurns(e1);
+      assertEq(`${title}: git commit with Korean = user command, not new turn`, t1.length, 2);
+      assertEq(`${title}: git commit in userCommands`, t1[0].userCommands[0].command, 'git commit -m "Step 1: 기능 구현"');
+
+      // "git 명령어를 어떻게 써요?" → real prompt (second word starts with Korean)
+      const lines2 = [
+        makeUserString('git 명령어를 어떻게 써요?'),
+      ].join('\n');
+      const { entries: e2 } = Parser.parseJsonl(lines2);
+      const t2 = Parser.buildTurns(e2);
+      assertEq(`${title}: "git 명령어는?" = real prompt`, t2.length, 1);
+      assertEq(`${title}: no userCommands for question`, t2[0].userCommands.length, 0);
+    }
+
+    // ===== Suite 9: parser – interrupted flag (see Suite 8 above) =====
+    {
+      const title = 'buildTurns – interrupted flag';
+
+      const interruptedLine = JSON.stringify({
+        type: 'user',
+        message: { role: 'user', content: '[Request interrupted by user for tool use]' },
+        sessionId: 's1',
+        timestamp: '2026-01-01T00:00:50.000Z',
+      });
+
+      const lines = [
+        makeUserString('작업 중인 프롬프트'),
+        makeAssistant('응답', 'msg_int'),
+        interruptedLine,
+        makeUserString('다음 프롬프트'),
+      ].join('\n');
+      const { entries } = Parser.parseJsonl(lines);
+      const turns = Parser.buildTurns(entries);
+
+      assertEq(`${title}: interrupted does not create a new turn`, turns.length, 2);
+      assertEq(`${title}: first turn marked interrupted=true`, turns[0].interrupted, true);
+      assertEq(`${title}: second turn not interrupted`, turns[1].interrupted, false);
+    }
+
+    // ===== Classifier helpers =====
+    function makeTurn(promptText, overrides) {
+      return Object.assign({
+        promptText,
+        hasImage: false,
+        timestamp: '2026-01-01T00:00:00.000Z',
+        sessionId: 's1',
+        interrupted: false,
+        responseTexts: [],
+        tools: [],
+        toolResults: [],
+        tokens: { input: 100, output: 50, cacheCreate: 0, cacheRead: 0 },
+      }, overrides);
+    }
+
+    function makeBashTool(id, command, resultContent, isError) {
+      return {
+        tool: { id, name: 'Bash', input: { command } },
+        result: { toolUseId: id, isError: isError || false, content: resultContent || '' },
+      };
+    }
+
+    function makeTurnWithTools(promptText, toolDefs, overrides) {
+      const tools = toolDefs.map(d => d.tool);
+      const toolResults = toolDefs.map(d => d.result);
+      return makeTurn(promptText, Object.assign({ tools, toolResults }, overrides));
+    }
+
+    // ===== Suite C1: 오류 수정 =====
+    {
+      const title = 'Classifier – 오류 수정';
+
+      // keyword trigger
+      const t1 = makeTurn('에러가 나서 고쳐 줘');
+      const [c1] = Classifier.classifyTurns([t1]);
+      assertEq(`${title}: keyword → 오류 수정`, c1.stage, '오류 수정');
+
+      // is_error in prev turn
+      const prev = makeTurn('빌드해 줘', {
+        toolResults: [{ toolUseId: 'tu1', isError: true, content: 'build failed' }],
+      });
+      const curr = makeTurn('다시 실행해 줘');
+      const [, c2] = Classifier.classifyTurns([prev, curr]);
+      assertEq(`${title}: prevTurn is_error → 오류 수정`, c2.stage, '오류 수정');
+    }
+
+    // ===== Suite C2: 검증 =====
+    {
+      const title = 'Classifier – 검증';
+
+      const t = makeTurnWithTools('테스트 실행해 줘', [
+        makeBashTool('b1', 'node tests/test.html', 'all pass'),
+      ]);
+      const [c] = Classifier.classifyTurns([t]);
+      assertEq(`${title}: 검증 키워드 + 실행만 → 검증`, c.stage, '검증');
+    }
+
+    // ===== Suite C3: 계획 =====
+    {
+      const title = 'Classifier – 계획';
+
+      const t = makeTurn('어떻게 구조를 잡을지 계획을 세워 줘');
+      const [c] = Classifier.classifyTurns([t]);
+      assertEq(`${title}: 계획 키워드 + 파일 수정 없음 → 계획`, c.stage, '계획');
+    }
+
+    // ===== Suite C4: 구현 =====
+    {
+      const title = 'Classifier – 구현';
+
+      const t = makeTurnWithTools('classifier.js 구현해 줘', [
+        { tool: { id: 'e1', name: 'Edit', input: { file_path: 'js/classifier.js' } },
+          result: { toolUseId: 'e1', isError: false, content: '' } },
+      ]);
+      const [c] = Classifier.classifyTurns([t]);
+      assertEq(`${title}: Edit 파일 수정 → 구현`, c.stage, '구현');
+      assertEq(`${title}: editedFiles includes classifier.js`, c.editedFiles[0], 'js/classifier.js');
+    }
+
+    // ===== Suite C5: 기타 =====
+    {
+      const title = 'Classifier – 기타';
+
+      const t = makeTurn('고마워요');
+      const [c] = Classifier.classifyTurns([t]);
+      assertEq(`${title}: 키워드 없음 → 기타`, c.stage, '기타');
+    }
+
+    // ===== Suite C6: 커밋 추출 =====
+    {
+      const title = 'Classifier – 커밋 추출';
+
+      // AI-run Bash tool
+      const commitOutput = '[main abc1234] Step 2: classifier 구현\n 3 files changed';
+      const t = makeTurnWithTools('커밋해 줘', [
+        makeBashTool('b1', 'git commit -m "Step 2"', commitOutput),
+      ]);
+      const [c] = Classifier.classifyTurns([t]);
+      assertEq(`${title}: commits length 1`, c.commits.length, 1);
+      assertEq(`${title}: commit hash`, c.commits[0].hash, 'abc1234');
+      assertEq(`${title}: commit message`, c.commits[0].message, 'Step 2: classifier 구현');
+
+      // userCommands에서 커밋 추출 (사용자가 직접 git commit 타이핑)
+      const t2 = makeTurn('다음 기능 추가해 줘', {
+        userCommands: [
+          { command: 'git add .', output: '' },
+          { command: 'git commit -m "Step 3"', output: '[main def5678] Step 3: 다음 기능\n 1 file changed' },
+        ],
+      });
+      const [c2] = Classifier.classifyTurns([t2]);
+      assertEq(`${title}: userCommand commits length 1`, c2.commits.length, 1);
+      assertEq(`${title}: userCommand commit hash`, c2.commits[0].hash, 'def5678');
+
+      // 중복 없음 (Bash tool + userCommand가 같은 커밋)
+      const commitOut = '[main aaa1111] Step X\n';
+      const t3 = makeTurnWithTools('커밋', [
+        makeBashTool('b2', 'git commit -m "Step X"', commitOut),
+      ]);
+      t3.userCommands = [{ command: 'git commit -m "Step X"', output: commitOut }];
+      const [c3] = Classifier.classifyTurns([t3]);
+      assertEq(`${title}: 중복 제거`, c3.commits.length, 1);
+    }
+
+    // ===== Suite C7: 의사결정 감지 =====
+    {
+      const title = 'Classifier – 의사결정';
+
+      // 방향 전환 키워드
+      const t1 = makeTurn('아니, 그 방법 말고 다른 방법으로 해 줘');
+      const [c1] = Classifier.classifyTurns([t1]);
+      assertEq(`${title}: 방향 전환 키워드 → isDecision`, c1.isDecision, true);
+
+      // 직전 턴 interrupted
+      const prev = makeTurn('계획해 줘', { interrupted: true });
+      const curr = makeTurn('다음 작업으로 가자');
+      const [, c2] = Classifier.classifyTurns([prev, curr]);
+      assertEq(`${title}: prevTurn interrupted → isDecision`, c2.isDecision, true);
+
+      // git reset
+      const t3 = makeTurnWithTools('되돌려 줘', [
+        makeBashTool('b1', 'git reset --hard HEAD~1', ''),
+      ]);
+      const [c3] = Classifier.classifyTurns([t3]);
+      assertEq(`${title}: git reset → isDecision`, c3.isDecision, true);
+
+      // 평범한 턴 → false
+      const t4 = makeTurn('다음 기능 추가해 줘');
+      const [c4] = Classifier.classifyTurns([t4]);
+      assertEq(`${title}: 일반 턴 → not isDecision`, c4.isDecision, false);
+    }
+
+    // ===== Suite C8: Write/MultiEdit editedFiles =====
+    {
+      const title = 'Classifier – editedFiles 중복 제거';
+
+      const t = makeTurn('파일 여러 개 수정', {
+        tools: [
+          { id: 'w1', name: 'Write', input: { file_path: 'a.js' } },
+          { id: 'e1', name: 'Edit', input: { file_path: 'b.js' } },
+          { id: 'e2', name: 'Edit', input: { file_path: 'a.js' } }, // duplicate
+        ],
+        toolResults: [],
+      });
+      const [c] = Classifier.classifyTurns([t]);
+      assertEq(`${title}: 중복 제거 후 2개`, c.editedFiles.length, 2);
     }
 
     // ===== Render results =====

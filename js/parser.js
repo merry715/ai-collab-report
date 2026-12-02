@@ -3,14 +3,32 @@
 
   // System-injected user message patterns that are NOT real user prompts
   const META_TAG_RE = /^<(local-command-caveat|command-name|command-message|local-command-stdout|local-command-stderr|system-reminder)/;
+  const INTERRUPTED_RE = /^\[Request interrupted by user/;
 
+  // Single-line shell commands typed as prompts (no Korean, starts with known CLI tool)
+  const USER_COMMAND_RE = /^(git|npm|npx|yarn|node|python3?|pip3?|claude|curl|wget|ls|mkdir|cp|mv|rm|cat|touch|chmod|export|source|bash|sh)\s/i;
+
+  function isUserCommand(text) {
+    if (!text || text.includes('\n')) return false;
+    if (!USER_COMMAND_RE.test(text)) return false;
+    // "git 명령어를 어떻게?" — second word starts with Korean → question, not a command
+    const secondWord = text.split(/\s+/)[1] || '';
+    if (/^[가-힣]/.test(secondWord)) return false;
+    return true;
+  }
+
+  // Returns true | 'interrupted' | 'userCommand' | false
   function isRealPrompt(entry) {
     if (entry.isSidechain || entry.isMeta) return false;
     if (entry.type !== 'user' || !entry.message || entry.message.role !== 'user') return false;
 
     const content = entry.message.content;
     if (typeof content === 'string') {
-      return !META_TAG_RE.test(content.trimStart());
+      const trimmed = content.trimStart();
+      if (META_TAG_RE.test(trimmed)) return false;
+      if (INTERRUPTED_RE.test(trimmed)) return 'interrupted';
+      if (isUserCommand(trimmed)) return 'userCommand';
+      return true;
     }
     if (Array.isArray(content)) {
       // tool_result arrays are not prompts
@@ -51,12 +69,15 @@
 
   /**
    * Group entries into turns. One turn = one real user prompt + all responses until
-   * the next real prompt. Tool-result user rows and meta rows are NOT new turns.
+   * the next real prompt. Tool-result user rows, meta rows, and user-typed shell
+   * commands (git, npm, claude, …) are NOT new turns.
    *
    * Each turn:
    *   promptText    – original prompt string
    *   timestamp     – ISO string from the user entry
    *   sessionId     – session UUID
+   *   interrupted   – true if [Request interrupted by user] followed this turn
+   *   userCommands  – [{ command, output }] shell commands typed after this prompt
    *   responseTexts – array of assistant text block strings
    *   tools         – [{ id, name, input }]
    *   toolResults   – [{ toolUseId, isError, content }]
@@ -67,16 +88,36 @@
   function buildTurns(entries) {
     const turns = [];
     let current = null;
+    let pendingUCIndex = null; // index into current.userCommands waiting for Bash tool
     const seenMsgIds = new Set(); // dedup across all turns
 
     for (const entry of entries) {
-      if (isRealPrompt(entry)) {
+      const promptKind = isRealPrompt(entry);
+
+      if (promptKind === 'interrupted') {
+        if (current) current.interrupted = true;
+        continue;
+      }
+
+      if (promptKind === 'userCommand') {
+        if (current) {
+          const { promptText } = extractPrompt(entry.message);
+          current.userCommands.push({ command: promptText, output: null });
+          pendingUCIndex = current.userCommands.length - 1;
+        }
+        continue;
+      }
+
+      if (promptKind === true) {
         const { promptText, hasImage } = extractPrompt(entry.message);
+        pendingUCIndex = null;
         current = {
           promptText,
           hasImage,
           timestamp: entry.timestamp || null,
           sessionId: entry.sessionId || null,
+          interrupted: false,
+          userCommands: [],
           responseTexts: [],
           tools: [],
           toolResults: [],
@@ -98,6 +139,11 @@
               current.responseTexts.push(block.text);
             } else if (block.type === 'tool_use') {
               current.tools.push({ id: block.id, name: block.name, input: block.input });
+              // Link first Bash tool_use to pending user command
+              if (block.name === 'Bash' && pendingUCIndex !== null) {
+                current.userCommands[pendingUCIndex]._toolUseId = block.id;
+                pendingUCIndex = null;
+              }
             }
           }
         }
@@ -129,6 +175,17 @@
               content,
             });
           }
+        }
+      }
+    }
+
+    // Link user command outputs via their Bash tool's tool_result
+    for (const turn of turns) {
+      for (const uc of turn.userCommands) {
+        if (uc._toolUseId) {
+          const result = turn.toolResults.find(r => r.toolUseId === uc._toolUseId);
+          if (result) uc.output = result.content;
+          delete uc._toolUseId;
         }
       }
     }
