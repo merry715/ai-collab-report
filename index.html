@@ -8,12 +8,74 @@
 </head>
 <body>
 
-  <script src="samples/sample-session.js"></script>
+  <!-- 시작 화면 -->
+  <div id="start-screen">
+    <div class="start-inner">
+      <h1>AI 협업 과정 리포트 생성기</h1>
+      <p class="tagline">Claude Code 세션 기록(JSONL)을 단계별 협업 리포트로 변환합니다.</p>
+
+      <div id="drop-zone" class="drop-zone">
+        <p>JSONL 파일을 여기에 끌어다 놓거나</p>
+        <label class="file-label">
+          <input type="file" id="file-input" accept=".jsonl" multiple>
+          파일 선택 (여러 개 가능)
+        </label>
+      </div>
+
+      <button id="sample-btn" class="btn-primary">샘플 데이터로 보기</button>
+
+      <div class="info-box">
+        <p><strong>세션 파일 위치</strong></p>
+        <p>Windows: <code>C:\Users\&lt;이름&gt;\.claude\projects\&lt;프로젝트명&gt;\</code></p>
+        <p>macOS / Linux: <code>~/.claude/projects/&lt;프로젝트명&gt;/</code></p>
+        <p>각 세션은 <code>.jsonl</code> 확장자 파일입니다. 여러 파일을 한 번에 올리면 시간순으로 합쳐집니다.</p>
+      </div>
+
+      <div class="notice-box">
+        <p>🔒 파일은 브라우저 안에서만 처리되며 외부로 전송되지 않습니다.</p>
+        <p>⚠️ Claude Code는 기본 30일이 지난 세션 기록을 삭제합니다.
+           <code>~/.claude/settings.json</code>의 <code>cleanupPeriodDays</code>를 늘려 두세요.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 앱 (데이터 로드 후 표시) -->
+  <div id="app" hidden>
+    <header id="app-header">
+      <h1 id="app-title">AI 협업 과정 리포트 생성기</h1>
+      <div id="skipped-notice" hidden class="skipped-notice"></div>
+      <button id="reset-btn" class="btn-secondary">처음으로</button>
+    </header>
+
+    <nav id="tabs">
+      <button class="tab-btn active" data-tab="summary">요약</button>
+      <button class="tab-btn" data-tab="timeline">타임라인</button>
+      <button class="tab-btn" data-tab="diagnostics">토큰 진단</button>
+      <button class="tab-btn" data-tab="export">내보내기</button>
+    </nav>
+
+    <main>
+      <div id="tab-summary"     class="tab-panel active"></div>
+      <div id="tab-timeline"    class="tab-panel"></div>
+      <div id="tab-diagnostics" class="tab-panel">
+        <div class="placeholder-tab">
+          <p>Step 4에서 구현 예정입니다.</p>
+        </div>
+      </div>
+      <div id="tab-export" class="tab-panel">
+        <div class="placeholder-tab">
+          <p>Step 5에서 구현 예정입니다.</p>
+        </div>
+      </div>
+    </main>
+  </div>
+
   <script src="js/parser.js"></script>
   <script src="js/classifier.js"></script>
-  <script src="js/diagnostics.js"></script>
   <script src="js/render.js"></script>
+  <script src="js/diagnostics.js"></script>
   <script src="js/export.js"></script>
+  <script src="samples/sample-session.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>

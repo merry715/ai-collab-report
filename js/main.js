@@ -1,1 +1,161 @@
-// Step 3에서 작성: 모듈 연결 및 이벤트 초기화
+(function () {
+  'use strict';
+
+  var classifiedTurns = [];
+
+  // ── 데이터 로드 ────────────────────────────────────────────────────────────
+
+  function loadData(jsonlTexts) {
+    var allTurns = [];
+    var totalSkipped = 0;
+
+    jsonlTexts.forEach(function (text) {
+      var result = Parser.parseJsonl(text);
+      totalSkipped += result.skippedLines;
+      allTurns = allTurns.concat(Parser.buildTurns(result.entries));
+    });
+
+    // 시간순 정렬
+    allTurns.sort(function (a, b) {
+      return (a.timestamp || '').localeCompare(b.timestamp || '');
+    });
+
+    classifiedTurns = Classifier.classifyTurns(allTurns);
+
+    // 건너뛴 줄 안내
+    var notice = document.getElementById('skipped-notice');
+    if (totalSkipped > 0) {
+      notice.hidden = false;
+      notice.textContent = '건너뛴 줄: ' + totalSkipped + '개';
+    } else {
+      notice.hidden = true;
+    }
+
+    // 화면 전환
+    document.getElementById('start-screen').hidden = true;
+    document.getElementById('app').hidden = false;
+
+    renderAll();
+    switchTab('summary');
+  }
+
+  function renderAll() {
+    var summary = Parser.summarize(classifiedTurns);
+    var allFiles = new Set();
+    var allCommits = [];
+
+    classifiedTurns.forEach(function (t) {
+      (t.editedFiles || []).forEach(function (f) { allFiles.add(f); });
+      allCommits = allCommits.concat(t.commits || []);
+    });
+
+    var totalTokens = summary.tokens.input + summary.tokens.output +
+                      summary.tokens.cacheCreate + summary.tokens.cacheRead;
+
+    Render.renderSummary(classifiedTurns, {
+      startTime:    summary.startTime,
+      endTime:      summary.endTime,
+      sessionCount: summary.sessionCount,
+      promptCount:  summary.promptCount,
+      tokens:       summary.tokens,
+      fileCount:    allFiles.size,
+      commitCount:  allCommits.length,
+      totalTokens:  totalTokens,
+    });
+
+    Render.renderTimeline(classifiedTurns, function onStageChange(idx, newStage) {
+      classifiedTurns[idx].stage = newStage;
+      classifiedTurns[idx].stageModified = true;
+      // 요약 탭의 비율 막대 갱신
+      var s2 = Parser.summarize(classifiedTurns);
+      var f2 = new Set();
+      var c2 = [];
+      classifiedTurns.forEach(function (t) {
+        (t.editedFiles || []).forEach(function (f) { f2.add(f); });
+        c2 = c2.concat(t.commits || []);
+      });
+      Render.renderSummary(classifiedTurns, {
+        startTime:    s2.startTime,
+        endTime:      s2.endTime,
+        sessionCount: s2.sessionCount,
+        promptCount:  s2.promptCount,
+        tokens:       s2.tokens,
+        fileCount:    f2.size,
+        commitCount:  c2.length,
+        totalTokens:  s2.tokens.input + s2.tokens.output + s2.tokens.cacheCreate + s2.tokens.cacheRead,
+      });
+    });
+  }
+
+  // ── 탭 전환 ────────────────────────────────────────────────────────────────
+
+  function switchTab(name) {
+    document.querySelectorAll('.tab-btn').forEach(function (btn) {
+      btn.classList.toggle('active', btn.dataset.tab === name);
+    });
+    document.querySelectorAll('.tab-panel').forEach(function (panel) {
+      panel.classList.toggle('active', panel.id === 'tab-' + name);
+    });
+  }
+
+  document.getElementById('tabs').addEventListener('click', function (e) {
+    if (e.target.classList.contains('tab-btn')) {
+      switchTab(e.target.dataset.tab);
+    }
+  });
+
+  // ── 샘플 버튼 ──────────────────────────────────────────────────────────────
+
+  document.getElementById('sample-btn').addEventListener('click', function () {
+    var sessions = window.SAMPLE_SESSIONS;
+    if (!sessions || !sessions.length) {
+      alert('샘플 데이터가 없습니다.');
+      return;
+    }
+    loadData(sessions);
+  });
+
+  // ── 파일 드롭 / 선택 ───────────────────────────────────────────────────────
+
+  function readFiles(files) {
+    if (!files.length) return;
+    var texts = [];
+    var done = 0;
+    Array.from(files).forEach(function (file) {
+      var reader = new FileReader();
+      reader.onload = function (e) {
+        texts.push(e.target.result);
+        if (++done === files.length) loadData(texts);
+      };
+      reader.readAsText(file, 'utf-8');
+    });
+  }
+
+  document.getElementById('file-input').addEventListener('change', function (e) {
+    readFiles(e.target.files);
+    e.target.value = '';
+  });
+
+  var dropZone = document.getElementById('drop-zone');
+  dropZone.addEventListener('dragover', function (e) {
+    e.preventDefault();
+    dropZone.classList.add('dragover');
+  });
+  dropZone.addEventListener('dragleave', function () {
+    dropZone.classList.remove('dragover');
+  });
+  dropZone.addEventListener('drop', function (e) {
+    e.preventDefault();
+    dropZone.classList.remove('dragover');
+    readFiles(e.dataTransfer.files);
+  });
+
+  // ── 처음으로 ───────────────────────────────────────────────────────────────
+
+  document.getElementById('reset-btn').addEventListener('click', function () {
+    document.getElementById('app').hidden = true;
+    document.getElementById('start-screen').hidden = false;
+    document.getElementById('skipped-notice').hidden = true;
+    classifiedTurns = [];
+  });
+})();
