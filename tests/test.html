@@ -533,6 +533,97 @@
       assertEq(`${title}: 일반 턴 → not isDecision`, c4.isDecision, false);
     }
 
+    // ===== Suite C9: 미래 의도 표현 → 계획 =====
+    {
+      const title = 'Classifier – 미래 의도 표현';
+
+      // "만들 거야" → 계획
+      const t1 = makeTurn('순수 HTML로 앱을 만들 거야. 프레임워크 없이.');
+      const [c1] = Classifier.classifyTurns([t1]);
+      assertEq(`${title}: 만들 거야 → 계획`, c1.stage, '계획');
+
+      // "하려고 해" → 계획
+      const t2 = makeTurn('다음 기능을 구현하려고 해. 먼저 계획을 세워줘.');
+      const [c2] = Classifier.classifyTurns([t2]);
+      assertEq(`${title}: 하려고 해 → 계획`, c2.stage, '계획');
+
+      // 명시적 요청 동사가 있으면 의도 표현보다 우선
+      const t3 = makeTurn('만들 거야. 지금 당장 추가해 줘.');
+      const [c3] = Classifier.classifyTurns([t3]);
+      // "만들 거야"가 먼저 → INTENTION_RE 가 먼저 체크되므로 계획
+      assertEq(`${title}: 의도 표현이 먼저 → 계획`, c3.stage, '계획');
+    }
+
+    // ===== Suite C10: 문서 대상 → 기타 =====
+    {
+      const title = 'Classifier – 문서 대상';
+
+      // README.md + 추가해 → 기타
+      const t1 = makeTurn('README.md에 사용법 섹션을 추가해 줘.');
+      const [c1] = Classifier.classifyTurns([t1]);
+      assertEq(`${title}: README + 추가해 → 기타`, c1.stage, '기타');
+
+      // README.md + 수정해 → 기타
+      const t2 = makeTurn('README.md를 다음과 같이 수정해 줘.');
+      const [c2] = Classifier.classifyTurns([t2]);
+      assertEq(`${title}: README + 수정해 → 기타`, c2.stage, '기타');
+
+      // docs/PRD.md + 구현해 → 구현 (예외)
+      const t3 = makeTurn('docs/PRD.md의 F-01~F-05를 구현해 줘.');
+      const [c3] = Classifier.classifyTurns([t3]);
+      assertEq(`${title}: docs/PRD.md + 구현해 → 구현`, c3.stage, '구현');
+
+      // 확장자 없는 README도 문서 대상으로 인식
+      const t4 = makeTurn('README에 실행 방법을 추가해 줘.');
+      const [c4] = Classifier.classifyTurns([t4]);
+      assertEq(`${title}: README (확장자 없음) → 기타`, c4.stage, '기타');
+
+      // 확장자 없는 CHANGELOG도 문서 대상
+      const t5 = makeTurn('CHANGELOG에 변경 내역을 추가해 줘.');
+      const [c5] = Classifier.classifyTurns([t5]);
+      assertEq(`${title}: CHANGELOG (확장자 없음) → 기타`, c5.stage, '기타');
+    }
+
+    // ===== Suite C11: 요청 동사 우선 (position-based) =====
+    {
+      const title = 'Classifier – 요청 동사 위치 우선';
+
+      // 첫 동사가 검증, 나중에 오류 수정 → 검증
+      const t1 = makeTurn('먼저 점검해 줘. 문제가 있으면 나중에 고쳐 줘.');
+      const [c1] = Classifier.classifyTurns([t1]);
+      assertEq(`${title}: 점검해 먼저 → 검증`, c1.stage, '검증');
+
+      // 첫 동사가 오류 수정 → 오류 수정
+      const t2 = makeTurn('수정해 줘. 그리고 추가해 줘.');
+      const [c2] = Classifier.classifyTurns([t2]);
+      assertEq(`${title}: 수정해 먼저 → 오류 수정`, c2.stage, '오류 수정');
+
+      // 분석해 → 검증
+      const t3 = makeTurn('@app.js 다크 모드 기능이 제대로 구현되어 있는지 분석해 줘.');
+      const [c3] = Classifier.classifyTurns([t3]);
+      assertEq(`${title}: 분석해 → 검증 (구현되어≠구현해)`, c3.stage, '검증');
+    }
+
+    // ===== Suite C12: 영어 키워드 단어 경계 =====
+    {
+      const title = 'Classifier – 영어 단어 경계';
+
+      // "error" 단독 → 오류 수정
+      const t1 = makeTurn('There is an error in the function.');
+      const [c1] = Classifier.classifyTurns([t1]);
+      assertEq(`${title}: error → 오류 수정`, c1.stage, '오류 수정');
+
+      // "prefix" 는 fix 를 포함하지만 단어 경계에서 걸리지 않아야 함
+      const t2 = makeTurn('Add a prefix to the function name.');
+      const [c2] = Classifier.classifyTurns([t2]);
+      assertEq(`${title}: prefix ≠ fix → 구현 or 기타`, c2.stage !== '오류 수정', true);
+
+      // "testing" 은 \btest\b 에 매칭 안 됨 → 기타
+      const t3 = makeTurn('testing the new feature');
+      const [c3] = Classifier.classifyTurns([t3]);
+      assertEq(`${title}: testing → 기타 (not 검증)`, c3.stage, '기타');
+    }
+
     // ===== Suite C8: Write/MultiEdit editedFiles =====
     {
       const title = 'Classifier – editedFiles 중복 제거';

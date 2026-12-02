@@ -1,29 +1,37 @@
 (function () {
   'use strict';
 
-  // ── 단계 분류 키워드 ────────────────────────────────────────────────────────
-  const STAGE_RULES = [
+  // ── 요청 동사 (position-based, 텍스트에서 가장 먼저 나타나는 동사로 단계 결정) ────
+  const REQUEST_VERB_RULES = [
     {
-      stage: '오류 수정',
-      keywords: ['오류', '에러', '안 돼', '안돼', '고쳐', '버그', '실패', 'error', 'fix'],
-      // 행동 신호: 직전 턴에 is_error 있음 (classifier 단계에서 판단)
+      stage: '구현',
+      verbs: ['만들어', '추가해', '구현해', '작성해', '넣어'],
+      engRe: null,
     },
     {
       stage: '검증',
-      keywords: ['테스트', '확인', '실행해', '검증', 'test'],
-      // 행동 신호: 파일 수정 없이 실행 명령만 있음
+      verbs: ['점검해', '확인해', '분석해', '검사해', '테스트해', '실행해'],
+      engRe: /\btest\b/i,
+    },
+    {
+      stage: '오류 수정',
+      verbs: ['고쳐', '수정해', '바꿔', '바꾸', '반영해', '해결해'],
+      engRe: /\b(error|fix|bug)\b/i,
     },
     {
       stage: '계획',
-      keywords: ['PRD', '계획', '설계', '구조', '추천', '어떻게'],
-      // 행동 신호: 파일 수정 없음
-    },
-    {
-      stage: '구현',
-      keywords: ['만들어', '추가', '구현', '작성', '기능'],
-      // 행동 신호: Edit·Write로 파일 수정함
+      verbs: ['추천해', '설계해', '어떻게'],
+      engRe: null,
     },
   ];
+
+  // ── 미래 의도 표현 → 계획 ────────────────────────────────────────────────────
+  // "만들 거야", "하려고 해", "할 예정" 같은 의도 표현
+  const INTENTION_RE = /[가-힣]+\s*(거야|려고\s*해|할\s*예정|하려\s*함)/;
+
+  // ── 문서 대상 (README, CHANGELOG, docs/*.md) → 기타 ────────────────────────
+  // 예외: 동사가 "구현해"이면 구현으로 유지
+  const DOC_TARGET_RE = /README(?:\.md)?|CHANGELOG(?:\.md)?|docs\/[^\s]+\.md/i;
 
   // ── 의사결정 지점 키워드 ────────────────────────────────────────────────────
   const DECISION_KEYWORDS = ['아니', '대신', '말고', '다시', '취소', '되돌려'];
@@ -32,15 +40,39 @@
   const DECISION_GIT_RE = /git\s+(reset|revert|checkout)\b/;
 
   // ── 커밋 해시 추출 ──────────────────────────────────────────────────────────
-  // "abc1234 (HEAD ...) message" 또는 "[branch abc1234] message"
-  const COMMIT_HASH_RE = /\[(?:[^\]]+)\s+([0-9a-f]{7,40})\]\s+(.+)/;
+  const COMMIT_HASH_RE  = /\[(?:[^\]]+)\s+([0-9a-f]{7,40})\]\s+(.+)/;
   const COMMIT_HASH_RE2 = /^([0-9a-f]{7,40})\b.*?\s{2,}(.+)/;
 
   // ── 헬퍼 ────────────────────────────────────────────────────────────────────
 
+  // 단순 포함 체크 (한국어 키워드용, 의사결정 감지에서 사용)
   function containsKeyword(text, keywords) {
     const lower = text.toLowerCase();
     return keywords.some(kw => lower.includes(kw.toLowerCase()));
+  }
+
+  /**
+   * 텍스트에서 가장 앞에 나타나는 요청 동사를 찾는다.
+   * 한국어: indexOf, 영어: 단어 경계(\b) 정규식
+   * @returns {{ stage, verb } | null}
+   */
+  function findFirstRequestVerb(text) {
+    let earliest = { pos: Infinity, stage: null, verb: null };
+    for (const rule of REQUEST_VERB_RULES) {
+      for (const verb of rule.verbs) {
+        const pos = text.indexOf(verb);
+        if (pos !== -1 && pos < earliest.pos) {
+          earliest = { pos, stage: rule.stage, verb };
+        }
+      }
+      if (rule.engRe) {
+        const m = rule.engRe.exec(text);
+        if (m && m.index < earliest.pos) {
+          earliest = { pos: m.index, stage: rule.stage, verb: m[0] };
+        }
+      }
+    }
+    return earliest.stage ? { stage: earliest.stage, verb: earliest.verb } : null;
   }
 
   function extractEditedFiles(tools) {
@@ -49,7 +81,6 @@
       if (['Edit', 'Write', 'MultiEdit'].includes(tool.name)) {
         const fp = tool.input && (tool.input.file_path || tool.input.filePath);
         if (fp) fileSet.add(fp);
-        // MultiEdit: tool.input.edits[].file_path
         if (tool.input && Array.isArray(tool.input.edits)) {
           for (const e of tool.input.edits) {
             if (e.file_path) fileSet.add(e.file_path);
@@ -84,7 +115,6 @@
       }
     }
 
-    // Commits from AI-run Bash tools
     for (const tool of tools) {
       if (tool.name !== 'Bash') continue;
       const cmd = (tool.input && (tool.input.command || tool.input.cmd)) || '';
@@ -93,7 +123,6 @@
       if (result) parseLines(result.content);
     }
 
-    // Commits from user-typed git commit commands
     for (const uc of (userCommands || [])) {
       if (!uc.command.includes('git commit')) continue;
       if (uc.output) parseLines(uc.output);
@@ -135,46 +164,42 @@
       ? prevTurn.toolResults.some(r => r.isError)
       : false;
 
-    // 1. 오류 수정
-    if (containsKeyword(text, STAGE_RULES[0].keywords) || prevHadError) {
-      const kw = containsKeyword(text, STAGE_RULES[0].keywords);
-      const reason = [kw && '오류 관련 키워드', prevHadError && '직전 턴 명령 실패(is_error)']
-        .filter(Boolean).join(' + ');
-      return { stage: '오류 수정', stageReason: reason };
+    // 행동 신호: 직전 턴 명령 실패 → 오류 수정 (최우선)
+    if (prevHadError) {
+      return { stage: '오류 수정', stageReason: '직전 턴 명령 실패(is_error)' };
     }
 
-    // 2. 검증
-    if (containsKeyword(text, STAGE_RULES[1].keywords) && !hasEdits) {
-      return { stage: '검증', stageReason: '검증 키워드 + 파일 수정 없음' };
+    // 미래 의도 표현 → 계획 ("만들 거야", "하려고 해" 등)
+    const intentionMatch = INTENTION_RE.exec(text);
+    if (intentionMatch) {
+      return { stage: '계획', stageReason: '미래 의도 표현 "' + intentionMatch[0].trim() + '"' };
     }
-    if (hasBash && !hasEdits && !containsKeyword(text, STAGE_RULES[2].keywords) && !containsKeyword(text, STAGE_RULES[3].keywords)) {
+
+    // 가장 앞에 나타나는 요청 동사로 단계 결정
+    const verbResult = findFirstRequestVerb(text);
+
+    if (verbResult) {
+      // 문서 대상(README.md 등) + 동사 ≠ "구현해" → 기타 (문서 정리)
+      const docMatch = DOC_TARGET_RE.exec(text);
+      if (docMatch && verbResult.verb !== '구현해') {
+        return { stage: '기타', stageReason: '문서 내용 정리 (대상: ' + docMatch[0] + ')' };
+      }
+      return { stage: verbResult.stage, stageReason: '요청 동사 "' + verbResult.verb + '"' };
+    }
+
+    // 행동 신호 (동사 없을 때 fallback)
+    if (hasEdits) {
+      return { stage: '구현', stageReason: 'Edit/Write 파일 수정' };
+    }
+    if (hasBash && !hasEdits) {
       return { stage: '검증', stageReason: '실행 명령만 있고 파일 수정 없음' };
     }
 
-    // 3. 계획
-    if (containsKeyword(text, STAGE_RULES[2].keywords) && !hasEdits) {
-      return { stage: '계획', stageReason: '계획 키워드 + 파일 수정 없음' };
-    }
-
-    // 4. 구현
-    if (containsKeyword(text, STAGE_RULES[3].keywords) || hasEdits) {
-      const kw = containsKeyword(text, STAGE_RULES[3].keywords);
-      const reason = [kw && '구현 키워드', hasEdits && 'Edit/Write 파일 수정']
-        .filter(Boolean).join(' + ');
-      return { stage: '구현', stageReason: reason };
-    }
-
-    // 5. 기타
     return { stage: '기타', stageReason: '해당 규칙 없음' };
   }
 
   // ── 공개 API ────────────────────────────────────────────────────────────────
 
-  /**
-   * Annotate each turn with stage, stageReason, editedFiles, commits,
-   * isDecision, decisionReason.
-   * Returns a new array (original turns are not mutated).
-   */
   function classifyTurns(turns) {
     return turns.map((turn, i) => {
       const prevTurn = i > 0 ? turns[i - 1] : null;
