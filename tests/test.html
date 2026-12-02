@@ -19,6 +19,7 @@
 
   <script src="../js/parser.js"></script>
   <script src="../js/classifier.js"></script>
+  <script src="../js/diagnostics.js"></script>
   <script>
   (function () {
     const results = [];
@@ -753,6 +754,214 @@
       });
       const [c] = Classifier.classifyTurns([t]);
       assertEq(`${title}: 중복 제거 후 2개`, c.editedFiles.length, 2);
+    }
+
+    // ===== Diagnostics helpers =====
+    function makeDiagTurn(opts) {
+      return {
+        promptText: opts.promptText || '테스트 프롬프트',
+        sessionId: opts.sessionId || 'sess1',
+        timestamp: opts.timestamp || '2026-01-01T00:00:00.000Z',
+        stage: opts.stage || '기타',
+        compacted: opts.compacted || false,
+        compactInfo: opts.compactInfo !== undefined ? opts.compactInfo : null,
+        tokens: opts.tokens || { input: 0, output: 50, cacheCreate: 0, cacheRead: 0 },
+        calls: opts.calls || [],
+        peakContext: opts.peakContext || 0,
+        callCount: opts.callCount || 0,
+        tools: opts.tools || [],
+        toolResults: opts.toolResults || [],
+        interrupted: false,
+      };
+    }
+
+    // ===== Suite D1: 패턴1 – 컨텍스트 누적 =====
+    {
+      const title = 'Diagnostics – P1 컨텍스트 누적';
+
+      // P1-b(비압축): 첫 턴 1000, 5번째 턴 5000 (5배 이상)
+      const turns = [
+        makeDiagTurn({ peakContext: 1000 }),
+        makeDiagTurn({ peakContext: 2000 }),
+        makeDiagTurn({ peakContext: 3000 }),
+        makeDiagTurn({ peakContext: 4000 }),
+        makeDiagTurn({ peakContext: 5000 }),
+      ];
+      const r1 = Diagnostics.diagnose(turns);
+      assertEq(`${title}: P1-b 5배 감지됨`, r1.patterns.some(function (p) { return p.id === 'P1'; }), true);
+
+      // P1-b 미감지: 2배 성장
+      const turns2 = [
+        makeDiagTurn({ peakContext: 1000 }),
+        makeDiagTurn({ peakContext: 2000 }),
+      ];
+      const r2 = Diagnostics.diagnose(turns2);
+      assertEq(`${title}: 2배 미감지`, r2.patterns.some(function (p) { return p.id === 'P1'; }), false);
+
+      // P1-a: compact 이벤트 감지
+      const turns3 = [
+        makeDiagTurn({ peakContext: 1000 }),
+        makeDiagTurn({ peakContext: 6000 }),
+        makeDiagTurn({
+          peakContext: 500,
+          compacted: true,
+          compactInfo: { preTokens: 160000, postTokens: 12000 },
+        }),
+        makeDiagTurn({ peakContext: 1000 }),
+      ];
+      const r3 = Diagnostics.diagnose(turns3);
+      const p3 = r3.patterns.find(function (p) { return p.id === 'P1'; });
+      assertEq(`${title}: compact 이벤트 P1-a 감지`, p3 !== undefined, true);
+      assertEq(`${title}: P1-a 감지 턴 인덱스=2`, p3 ? p3.turnIndexes.includes(2) : false, true);
+      // 압축 세션은 P1-b 비율 체크 하지 않음
+      assertEq(`${title}: 압축 세션은 P1-b 추가 감지 없음`, p3 ? p3.turnIndexes.includes(1) : false, false);
+
+      // P1-a: compactInfo 없어도 compacted=true면 감지
+      const turns4 = [
+        makeDiagTurn({ peakContext: 1000 }),
+        makeDiagTurn({ peakContext: 500, compacted: true, compactInfo: null }),
+      ];
+      const r4 = Diagnostics.diagnose(turns4);
+      assertEq(`${title}: compactInfo 없어도 P1-a 감지됨`, r4.patterns.some(function (p) { return p.id === 'P1'; }), true);
+    }
+
+    // ===== Suite D2: 패턴2 – 짧은 요청에 큰 비용 =====
+    {
+      const title = 'Diagnostics – P2 짧은 요청';
+
+      // 짧은 프롬프트(5자)가 상위 10%에 해당
+      const turns = [];
+      for (let i = 0; i < 20; i++) {
+        turns.push(makeDiagTurn({ promptText: '긴 프롬프트 '.repeat(5), peakContext: 1000 + i * 100 }));
+      }
+      // 마지막 턴: 5자 프롬프트, 최대 컨텍스트
+      turns.push(makeDiagTurn({ promptText: '응 해', peakContext: 5000 }));
+      const r = Diagnostics.diagnose(turns);
+      assertEq(`${title}: P2 감지됨`, r.patterns.some(function (p) { return p.id === 'P2'; }), true);
+
+      // 미감지: 짧은 프롬프트지만 컨텍스트 낮음
+      const turns2 = [
+        makeDiagTurn({ promptText: '응', peakContext: 100 }),
+        makeDiagTurn({ promptText: '긴 프롬프트 여기에 써요', peakContext: 200 }),
+        makeDiagTurn({ promptText: '또 긴 프롬프트 테스트입니다', peakContext: 300 }),
+      ];
+      const r2 = Diagnostics.diagnose(turns2);
+      assertEq(`${title}: 낮은 컨텍스트 미감지`, r2.patterns.some(function (p) { return p.id === 'P2'; }), false);
+    }
+
+    // ===== Suite D3: 패턴3 – 한 세션에 여러 주제 =====
+    {
+      const title = 'Diagnostics – P3 여러 주제';
+
+      // 단계가 5번 이상 전환
+      const stages = ['계획','구현','검증','오류 수정','계획','구현','기타'];
+      const turns = stages.map(function (s) { return makeDiagTurn({ stage: s }); });
+      const r = Diagnostics.diagnose(turns);
+      assertEq(`${title}: P3 감지됨`, r.patterns.some(function (p) { return p.id === 'P3'; }), true);
+
+      // 미감지: 전환 4회 이하
+      const turns2 = ['계획','구현','검증','오류 수정','구현'].map(function (s) {
+        return makeDiagTurn({ stage: s });
+      });
+      const r2 = Diagnostics.diagnose(turns2);
+      assertEq(`${title}: 4회 전환 미감지`, r2.patterns.some(function (p) { return p.id === 'P3'; }), false);
+    }
+
+    // ===== Suite D4: 패턴4 – 같은 (파일, 범위) 반복 읽기 =====
+    {
+      const title = 'Diagnostics – P4 반복 읽기 (범위 기준)';
+
+      function makeReadTool(fp, offset, limit) {
+        const inp = { file_path: fp };
+        if (offset !== undefined) inp.offset = offset;
+        if (limit  !== undefined) inp.limit  = limit;
+        return { id: 'r' + fp + offset + limit, name: 'Read', input: inp };
+      }
+
+      // 감지: 같은 파일 전체(offset/limit 없음) 4번
+      const turns = [
+        makeDiagTurn({ tools: [makeReadTool('a.js')] }),
+        makeDiagTurn({ tools: [makeReadTool('a.js')] }),
+        makeDiagTurn({ tools: [makeReadTool('a.js')] }),
+        makeDiagTurn({ tools: [makeReadTool('a.js')] }),
+      ];
+      const r = Diagnostics.diagnose(turns);
+      assertEq(`${title}: 전체 읽기 4회 감지됨`, r.patterns.some(function (p) { return p.id === 'P4'; }), true);
+
+      // 미감지: 같은 파일이지만 범위가 다른 경우
+      const turns2 = [
+        makeDiagTurn({ tools: [makeReadTool('b.js', 0, 50)] }),
+        makeDiagTurn({ tools: [makeReadTool('b.js', 50, 50)] }),
+        makeDiagTurn({ tools: [makeReadTool('b.js', 100, 50)] }),
+        makeDiagTurn({ tools: [makeReadTool('b.js', 150, 50)] }),
+      ];
+      const r2 = Diagnostics.diagnose(turns2);
+      assertEq(`${title}: 다른 범위 미감지`, r2.patterns.some(function (p) { return p.id === 'P4'; }), false);
+
+      // 감지: 같은 범위(offset=10, limit=50)를 4번
+      const turns3 = [
+        makeDiagTurn({ tools: [makeReadTool('c.js', 10, 50)] }),
+        makeDiagTurn({ tools: [makeReadTool('c.js', 10, 50)] }),
+        makeDiagTurn({ tools: [makeReadTool('c.js', 10, 50)] }),
+        makeDiagTurn({ tools: [makeReadTool('c.js', 10, 50)] }),
+      ];
+      const r3 = Diagnostics.diagnose(turns3);
+      assertEq(`${title}: 같은 offset/limit 4회 감지됨`, r3.patterns.some(function (p) { return p.id === 'P4'; }), true);
+
+      // 미감지: 3번 이하
+      const turns4 = [
+        makeDiagTurn({ tools: [makeReadTool('d.js')] }),
+        makeDiagTurn({ tools: [makeReadTool('d.js')] }),
+        makeDiagTurn({ tools: [makeReadTool('d.js')] }),
+      ];
+      const r4 = Diagnostics.diagnose(turns4);
+      assertEq(`${title}: 3번 미감지`, r4.patterns.some(function (p) { return p.id === 'P4'; }), false);
+    }
+
+    // ===== Suite D5: 패턴5 – 오류 수정 반복 =====
+    {
+      const title = 'Diagnostics – P5 오류 수정 반복';
+
+      // 연속 4회 오류 수정
+      const turns = [
+        makeDiagTurn({ stage: '구현' }),
+        makeDiagTurn({ stage: '오류 수정' }),
+        makeDiagTurn({ stage: '오류 수정' }),
+        makeDiagTurn({ stage: '오류 수정' }),
+        makeDiagTurn({ stage: '오류 수정' }),
+      ];
+      const r = Diagnostics.diagnose(turns);
+      assertEq(`${title}: P5 감지됨`, r.patterns.some(function (p) { return p.id === 'P5'; }), true);
+
+      // 미감지: 연속 3회 이하
+      const turns2 = [
+        makeDiagTurn({ stage: '오류 수정' }),
+        makeDiagTurn({ stage: '오류 수정' }),
+        makeDiagTurn({ stage: '오류 수정' }),
+        makeDiagTurn({ stage: '구현' }),
+      ];
+      const r2 = Diagnostics.diagnose(turns2);
+      assertEq(`${title}: 3회 연속 미감지`, r2.patterns.some(function (p) { return p.id === 'P5'; }), false);
+    }
+
+    // ===== Suite D6: sessionSummaries =====
+    {
+      const title = 'Diagnostics – sessionSummaries';
+
+      const turns = [
+        makeDiagTurn({ sessionId: 's1', callCount: 3, peakContext: 500,
+          tokens: { input: 100, output: 50, cacheCreate: 200, cacheRead: 300 } }),
+        makeDiagTurn({ sessionId: 's1', callCount: 2, peakContext: 800,
+          tokens: { input: 50, output: 30, cacheCreate: 0, cacheRead: 400 } }),
+        makeDiagTurn({ sessionId: 's2', callCount: 1, peakContext: 200,
+          tokens: { input: 20, output: 10, cacheCreate: 0, cacheRead: 0 } }),
+      ];
+      const r = Diagnostics.diagnose(turns);
+      assertEq(`${title}: 2 sessions`, r.sessionSummaries.length, 2);
+      assertEq(`${title}: s1 turnCount`, r.sessionSummaries[0].turnCount, 2);
+      assertEq(`${title}: s1 callCount`, r.sessionSummaries[0].callCount, 5);
+      assertEq(`${title}: s1 maxContext`, r.sessionSummaries[0].maxContext, 800);
+      assertEq(`${title}: s2 turnCount`, r.sessionSummaries[1].turnCount, 1);
     }
 
     // ===== Render results =====

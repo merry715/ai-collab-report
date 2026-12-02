@@ -63,6 +63,10 @@
       totalTokens:  totalTokens,
     });
 
+    var diagResult = Diagnostics.diagnose(classifiedTurns);
+    Render.renderDiagnostics(classifiedTurns, diagResult);
+    Render.renderPatternBadge(diagResult.patterns.length);
+
     Render.renderTimeline(classifiedTurns, function onStageChange(idx, newStage) {
       classifiedTurns[idx].stage = newStage;
       classifiedTurns[idx].stageModified = true;

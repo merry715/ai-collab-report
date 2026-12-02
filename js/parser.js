@@ -79,11 +79,15 @@
    *   timestamp     – ISO string from the user entry
    *   sessionId     – session UUID
    *   interrupted   – true if [Request interrupted by user] followed this turn
+   *   compacted     – true if a compact_boundary event occurred before this turn
    *   userCommands  – [{ command, output }] shell commands typed after this prompt
    *   responseTexts – array of assistant text block strings
    *   tools         – [{ id, name, input }]
    *   toolResults   – [{ toolUseId, isError, content }]
    *   tokens        – { input, output, cacheCreate, cacheRead }
+   *   calls         – [{ input, output, cacheCreate, cacheRead, context }] per API call
+   *   peakContext   – max context (input+cacheCreate+cacheRead) across calls in this turn
+   *   callCount     – number of unique API calls in this turn
    *
    * Token dedup: same message.id is counted only once across the whole call.
    */
@@ -92,8 +96,17 @@
     let current = null;
     let pendingUCIndex = null; // index into current.userCommands waiting for Bash tool
     const seenMsgIds = new Set(); // dedup across all turns
+    let nextTurnCompacted = false; // set when compact_boundary seen before next turn
+    let nextTurnCompactInfo = null; // { preTokens, postTokens, trigger }
 
     for (const entry of entries) {
+      // Detect auto-compact event
+      if (entry.type === 'system' && entry.subtype === 'compact_boundary') {
+        nextTurnCompacted = true;
+        nextTurnCompactInfo = entry.compactMetadata || null;
+        continue;
+      }
+
       const promptKind = isRealPrompt(entry);
 
       if (promptKind === 'interrupted') {
@@ -119,12 +132,19 @@
           timestamp: entry.timestamp || null,
           sessionId: entry.sessionId || null,
           interrupted: false,
+          compacted: nextTurnCompacted,
+          compactInfo: nextTurnCompactInfo,
           userCommands: [],
           responseTexts: [],
           tools: [],
           toolResults: [],
           tokens: { input: 0, output: 0, cacheCreate: 0, cacheRead: 0 },
+          calls: [],
+          peakContext: 0,
+          callCount: 0,
         };
+        nextTurnCompacted = false;
+        nextTurnCompactInfo = null;
         turns.push(current);
         continue;
       }
@@ -154,10 +174,18 @@
         if (msg.id && !seenMsgIds.has(msg.id) && msg.usage) {
           seenMsgIds.add(msg.id);
           const u = msg.usage;
-          current.tokens.input     += u.input_tokens || 0;
-          current.tokens.output    += u.output_tokens || 0;
-          current.tokens.cacheCreate += u.cache_creation_input_tokens || 0;
-          current.tokens.cacheRead += u.cache_read_input_tokens || 0;
+          const inp = u.input_tokens || 0;
+          const out = u.output_tokens || 0;
+          const cc  = u.cache_creation_input_tokens || 0;
+          const cr  = u.cache_read_input_tokens || 0;
+          const ctx = inp + cc + cr;
+          current.tokens.input       += inp;
+          current.tokens.output      += out;
+          current.tokens.cacheCreate += cc;
+          current.tokens.cacheRead   += cr;
+          current.calls.push({ input: inp, output: out, cacheCreate: cc, cacheRead: cr, context: ctx });
+          if (ctx > current.peakContext) current.peakContext = ctx;
+          current.callCount++;
         }
       } else if (
         entry.type === 'user' &&

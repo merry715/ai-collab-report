@@ -485,6 +485,126 @@ code {
   margin-top: 4px;
 }
 
+/* ── 토큰 진단 탭 ──────────────────────────────────────────────────────────── */
+.diag-section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+  box-shadow: var(--shadow);
+  margin-bottom: 16px;
+}
+.diag-section h2 {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 14px;
+}
+
+.diag-chart-wrap { overflow-x: auto; }
+.diag-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.diag-empty {
+  color: var(--text-muted);
+  font-size: 13px;
+  padding: 12px 0;
+}
+
+.pattern-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid #dc2626;
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  margin-bottom: 10px;
+}
+.pattern-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.pattern-id {
+  font-size: 11px;
+  font-weight: 700;
+  background: #dc2626;
+  color: #fff;
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+.pattern-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.pattern-evidence {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+  line-height: 1.5;
+}
+.pattern-turns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+.pattern-turn-link {
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--surface);
+  border: 1px solid #fca5a5;
+  color: #dc2626;
+  border-radius: 4px;
+  padding: 2px 7px;
+  cursor: pointer;
+  transition: background .12s;
+}
+.pattern-turn-link:hover { background: #fee2e2; }
+.pattern-suggestion {
+  font-size: 12px;
+  color: #047857;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  border-radius: 4px;
+  padding: 5px 10px;
+}
+
+.diag-table-wrap { overflow-x: auto; }
+.diag-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.diag-table th, .diag-table td {
+  padding: 7px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.diag-table th {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--text-muted);
+  background: var(--bg);
+}
+.diag-table tr:last-child td { border-bottom: none; }
+
+.stat-card-warning {
+  border-left: 3px solid #dc2626;
+}
+
+.turn-card.highlighted {
+  box-shadow: 0 0 0 3px #fca5a5;
+  transition: box-shadow .2s;
+}
+
 /* ── 반응형 ────────────────────────────────────────────────────────────────── */
 @media (max-width: 480px) {
   #app-header { padding: 10px 14px; }
