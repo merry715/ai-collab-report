@@ -80,7 +80,7 @@
    *   timestamp     – ISO string from the user entry
    *   sessionId     – session UUID
    *   interrupted   – true if [Request interrupted by user] followed this turn
-   *   compacted     – true if a compact_boundary event occurred before this turn
+   *   compacted     – true if a compact_boundary event occurred during or at the end of this turn
    *   userCommands  – [{ command, output }] shell commands typed after this prompt
    *   responseTexts – array of assistant text block strings
    *   tools         – [{ id, name, input }]
@@ -97,14 +97,22 @@
     let current = null;
     let pendingUCIndex = null; // index into current.userCommands waiting for Bash tool
     const seenMsgIds = new Set(); // dedup across all turns
-    let nextTurnCompacted = false; // set when compact_boundary seen before next turn
-    let nextTurnCompactInfo = null; // { preTokens, postTokens, trigger }
+    let nextTurnCompacted = false; // compact_boundary before first turn (edge case)
+    let nextTurnCompactInfo = null;
 
     for (const entry of entries) {
       // Detect auto-compact event
       if (entry.type === 'system' && entry.subtype === 'compact_boundary') {
-        nextTurnCompacted = true;
-        nextTurnCompactInfo = entry.compactMetadata || null;
+        const info = entry.compactMetadata || null;
+        if (current) {
+          // Compact happened during this turn — mark it here
+          current.compacted = true;
+          current.compactInfo = info;
+        } else {
+          // Compact before any turn started (edge case)
+          nextTurnCompacted = true;
+          nextTurnCompactInfo = info;
+        }
         continue;
       }
 

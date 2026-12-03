@@ -1160,6 +1160,63 @@
       assertEq(`${title}: 더 긴 메시지 선택`, classified[0].commits[0].message, '짧은: 더 긴 메시지로 수정');
     }
 
+    // ===== Suite P11: buildTurns – 세션 마지막 턴에서 compact_boundary =====
+    {
+      const title = 'buildTurns – 세션 마지막 턴 compact_boundary';
+      const makeCompactBoundary = (preTokens, postTokens) => JSON.stringify({
+        type: 'system', subtype: 'compact_boundary',
+        compactMetadata: { preTokens, postTokens },
+      });
+      const makeCompactSummary = () => JSON.stringify({
+        type: 'user', isCompactSummary: true,
+        message: { role: 'user', content: 'This session is being continued...' },
+        sessionId: 's1', timestamp: '2026-01-01T00:02:00.000Z',
+      });
+
+      // 세션 마지막 턴 뒤에 compact_boundary → 마지막 턴에 compacted: true
+      const lines = [
+        makeUserString('첫 번째 프롬프트'),
+        makeAssistant('응답1', 'msg_a'),
+        makeUserString('두 번째 프롬프트'),
+        makeAssistant('응답2', 'msg_b'),
+        makeCompactBoundary(180000, 12000),
+        makeCompactSummary(),
+      ].join('\n');
+      const { entries } = Parser.parseJsonl(lines);
+      const turns = Parser.buildTurns(entries);
+      assertEq(`${title}: 2턴`, turns.length, 2);
+      assertEq(`${title}: 첫 턴 compacted=false`, turns[0].compacted, false);
+      assertEq(`${title}: 마지막 턴 compacted=true`, turns[1].compacted, true);
+      assertEq(`${title}: compactInfo.preTokens`, turns[1].compactInfo && turns[1].compactInfo.preTokens, 180000);
+
+      // compact_boundary 뒤에 새 프롬프트가 오면 → 이전 턴에 붙고 새 턴은 compacted=false
+      const lines2 = [
+        makeUserString('첫 번째 프롬프트'),
+        makeAssistant('응답1', 'msg_c'),
+        makeCompactBoundary(170000, 11000),
+        makeCompactSummary(),
+        makeUserString('재개 프롬프트'),
+        makeAssistant('응답2', 'msg_d'),
+      ].join('\n');
+      const { entries: e2 } = Parser.parseJsonl(lines2);
+      const turns2 = Parser.buildTurns(e2);
+      assertEq(`${title}: 재개 후 2턴`, turns2.length, 2);
+      assertEq(`${title}: 압축 직전 턴에 compacted=true`, turns2[0].compacted, true);
+      assertEq(`${title}: 재개 턴 compacted=false`, turns2[1].compacted, false);
+
+      // Diagnostics P1-a: 세션 마지막 턴 압축 감지
+      const diagTurns = turns.map((t, i) => ({
+        ...t, sessionId: 's1', stage: '구현',
+        peakContext: t.compacted ? 180000 : 1000,
+        callCount: 1, calls: [],
+        toolResults: [], editedFiles: [], commits: [],
+      }));
+      const dr = Diagnostics.diagnose(diagTurns);
+      const p1 = dr.patterns.find(p => p.id === 'P1');
+      assertEq(`${title}: 마지막 턴 압축 P1-a 감지`, p1 !== undefined, true);
+      assertEq(`${title}: 감지 턴 인덱스=1(마지막)`, p1 ? p1.turnIndexes.includes(1) : false, true);
+    }
+
     // ===== Suite P10: buildTurns – isCompactSummary 제외 =====
     {
       const title = 'buildTurns – isCompactSummary 제외';

@@ -851,7 +851,7 @@
 
       var promptPreview = (t.promptText || '').slice(0, 60).replace(/\n/g, ' ');
       var outputTok = t.tokens ? t.tokens.output : 0;
-      var compactNote = t.compacted ? '\n[자동 압축 직후]' : '';
+      var compactNote = t.compacted ? '\n[자동 압축 발생]' : '';
       rect.setAttribute('title',
         '턴 #' + (i + 1) + compactNote + '\n' +
         '프롬프트: ' + promptPreview + '\n' +
@@ -885,7 +885,7 @@
     [
       { color: '#3b82f6', label: '일반' },
       { color: '#dc2626', label: '낭비 패턴 감지' },
-      { color: '#f59e0b', label: '자동 압축 직후' },
+      { color: '#f59e0b', label: '자동 압축 발생' },
     ].forEach(function (item) {
       var div = document.createElement('div');
       div.className = 'legend-item';
