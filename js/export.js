@@ -236,6 +236,11 @@
         lines.push('');
       }
 
+      if (t.aiSummary) {
+        lines.push('**AI 요약 (' + (t.aiSummaryModel || '') + ' 생성):** ' + m(t.aiSummary));
+        lines.push('');
+      }
+
       if (t.editedFiles && t.editedFiles.length > 0) {
         lines.push('**수정 파일:** ' + t.editedFiles.map(f => '`' + m(f) + '`').join(', '));
         lines.push('');
@@ -331,6 +336,7 @@
       const promptPreview = me(truncate(m(t.promptText || ''), 80));
       const respText     = (t.responseTexts || []).join('\n');
       const resp         = respText ? '<p><strong>응답 요약:</strong> ' + me(truncate(respText, 200)) + '</p>' : '';
+      const aiSum        = t.aiSummary ? '<p><strong>AI 요약 (' + esc(t.aiSummaryModel || '') + ' 생성):</strong> <em>' + me(t.aiSummary) + '</em></p>' : '';
       const files        = t.editedFiles && t.editedFiles.length
         ? '<p><strong>수정 파일:</strong> ' + t.editedFiles.map(f => '<code>' + me(f) + '</code>').join(', ') + '</p>' : '';
       const commits      = t.commits && t.commits.length
@@ -346,7 +352,7 @@
         '</div>' +
         '<details><summary><strong>프롬프트:</strong> ' + promptPreview + '</summary>' +
         '<pre>' + promptFull + '</pre></details>' +
-        resp + files + commits + reason +
+        resp + aiSum + files + commits + reason +
         '</div>';
     }).join('\n');
 

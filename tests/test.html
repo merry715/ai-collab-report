@@ -21,6 +21,7 @@
   <script src="../js/classifier.js"></script>
   <script src="../js/diagnostics.js"></script>
   <script src="../js/export.js"></script>
+  <script src="../js/summarizer.js"></script>
   <script>
   (function () {
     const results = [];
@@ -1159,7 +1160,7 @@
       assertEq(`${title}: 더 긴 메시지 선택`, classified[0].commits[0].message, '짧은: 더 긴 메시지로 수정');
     }
 
-    // ===== Render results =====
+    // ===== Render sync results =====
     const out = document.getElementById('output');
     const suites = {};
     for (const r of results) {
@@ -1191,6 +1192,220 @@
     summary.style.color = totalFail === 0 ? '#6a9955' : '#f44747';
     summary.textContent = `${totalPass} passed, ${totalFail} failed`;
     out.appendChild(summary);
+
+    // ===== Async Suite: Summarizer =====
+    var asyncPromise = (async function () {
+      const ar = [];
+
+      function aEq(desc, actual, expected) {
+        const pass = actual === expected;
+        ar.push({ description: desc, pass, actual, expected });
+      }
+
+      const noop = () => Promise.resolve();
+      function fakeOk(text) {
+        return () => Promise.resolve({
+          ok: true, status: 200,
+          json: () => Promise.resolve({ content: [{ text }] }),
+          headers: { get: () => null },
+        });
+      }
+
+      // 300자 이하 건너뜀
+      {
+        const title = 'Summarizer';
+        aEq(title + ': 300자 이하 건너뜀',
+          Summarizer.summarizableTurns([{ responseTexts: ['short'] }]).length, 0);
+        aEq(title + ': 300자 초과 포함',
+          Summarizer.summarizableTurns([{ responseTexts: ['x'.repeat(301)] }]).length, 1);
+      }
+
+      // anthropic 주소·인증 헤더·모델
+      {
+        const title = 'Summarizer – anthropic';
+        let calledUrl, calledHeaders, calledBody;
+        const ff = (url, o) => { calledUrl = url; calledHeaders = o.headers; calledBody = JSON.parse(o.body); return fakeOk('요약결과')(); };
+        const turns = [{ responseTexts: ['a'.repeat(301)] }];
+        await Summarizer.summarizeAll(turns, { preset: 'anthropic', apiKey: 'test-key', model: 'claude-haiku-5-5' }, ff, noop);
+        aEq(title + ': URL', calledUrl, 'https://api.anthropic.com/v1/messages');
+        aEq(title + ': x-api-key', calledHeaders['x-api-key'], 'test-key');
+        aEq(title + ': 브라우저 직접 접속 헤더', calledHeaders['anthropic-dangerous-direct-browser-access'], 'true');
+        aEq(title + ': 모델', calledBody.model, 'claude-haiku-5-5');
+        aEq(title + ': turn.aiSummary', turns[0].aiSummary, '요약결과');
+      }
+
+      // factchat 주소·Bearer
+      {
+        const title = 'Summarizer – factchat';
+        let calledUrl, calledHeaders;
+        const ff = (url, o) => { calledUrl = url; calledHeaders = o.headers; return fakeOk('요약')(); };
+        const turns = [{ responseTexts: ['b'.repeat(301)] }];
+        await Summarizer.summarizeAll(turns, { preset: 'factchat', apiKey: 'my-key', model: 'claude-haiku-4-5-20251001' }, ff, noop);
+        aEq(title + ': URL', calledUrl, 'https://factchat-cloud.mindlogic.ai/v1/gateway/claude/v1/messages');
+        aEq(title + ': Bearer 인증', calledHeaders['Authorization'], 'Bearer my-key');
+      }
+
+      // mask 적용
+      {
+        const title = 'Summarizer – mask 적용';
+        let sentBody;
+        const ff = (url, o) => { sentBody = JSON.parse(o.body); return fakeOk('요약')(); };
+        const turns = [{ responseTexts: ['C:\\Users\\john\\file.txt ' + 'x'.repeat(300)] }];
+        await Summarizer.summarizeAll(turns, { preset: 'anthropic', apiKey: 'k', model: 'm' }, ff, noop);
+        const content = sentBody.messages[0].content;
+        aEq(title + ': 경로 가려짐 (john 없음)', content.includes('john'), false);
+        aEq(title + ': <user>로 치환', content.includes('<user>'), true);
+      }
+
+      // extraNames: 경로 없이 이름만 있는 응답도 가려짐
+      {
+        const title = 'Summarizer – extraNames 전체 추출';
+        let sentBody;
+        const ff = (url, o) => { sentBody = JSON.parse(o.body); return fakeOk('요약')(); };
+        // turn 0의 promptText에서 "john" 추출 → turn 1 응답에서 "john"도 가려야 함
+        const turns = [
+          {
+            promptText: 'C:\\Users\\john\\project에서 작업',
+            responseTexts: ['결과'],  // 300자 미만 → 요약 안 됨
+            editedFiles: [], commits: [],
+          },
+          {
+            promptText: '다음 작업',
+            responseTexts: ['john이 작성한 코드를 ' + 'x'.repeat(290) + ' 수정했습니다.'],
+            editedFiles: [], commits: [],
+          },
+        ];
+        await Summarizer.summarizeAll(turns, { preset: 'anthropic', apiKey: 'k', model: 'm' }, ff, noop);
+        const content = sentBody.messages[0].content;
+        aEq(title + ': 경로 없이 이름만 있어도 가려짐', content.includes('john'), false);
+        aEq(title + ': <user>로 치환됨', content.includes('<user>'), true);
+      }
+
+      // 401 즉시 중단
+      {
+        const title = 'Summarizer – 401 즉시 중단';
+        let callCount = 0;
+        const ff = () => { callCount++; return Promise.resolve({ ok: false, status: 401, headers: { get: () => null } }); };
+        const turns = [{ responseTexts: ['x'.repeat(301)] }, { responseTexts: ['y'.repeat(301)] }, { responseTexts: ['z'.repeat(301)] }];
+        let done401 = null;
+        await Summarizer.summarizeAll(turns, { preset: 'anthropic', apiKey: 'bad', model: 'm', onDone: r => { done401 = r; } }, ff, noop);
+        aEq(title + ': 3번째 호출 없음 (동시 2개 → 2회 이하)', callCount < 3, true);
+        aEq(title + ': 에러 메시지', done401 && done401.error, '키가 올바르지 않습니다');
+      }
+
+      // 429 재시도
+      {
+        const title = 'Summarizer – 429 재시도';
+        let attempt = 0;
+        const ff = () => {
+          attempt++;
+          if (attempt < 3) return Promise.resolve({ ok: false, status: 429, headers: { get: () => '0' } });
+          return fakeOk('요약')();
+        };
+        const turns = [{ responseTexts: ['x'.repeat(301)] }];
+        await Summarizer.summarizeAll(turns, { preset: 'anthropic', apiKey: 'k', model: 'm' }, ff, noop);
+        aEq(title + ': 3번 시도', attempt, 3);
+        aEq(title + ': 재시도 후 요약 저장', turns[0].aiSummary, '요약');
+      }
+
+      // 동시 2개 제한
+      {
+        const title = 'Summarizer – 동시 2개 제한';
+        let concurrent = 0, maxConcurrent = 0;
+        const ff = () => {
+          concurrent++;
+          maxConcurrent = Math.max(maxConcurrent, concurrent);
+          return new Promise(resolve => setTimeout(() => { concurrent--; resolve(fakeOk('요약')()); }, 0));
+        };
+        const turns = [
+          { responseTexts: ['a'.repeat(301)] }, { responseTexts: ['b'.repeat(301)] },
+          { responseTexts: ['c'.repeat(301)] }, { responseTexts: ['d'.repeat(301)] },
+        ];
+        await Summarizer.summarizeAll(turns, { preset: 'anthropic', apiKey: 'k', model: 'm' }, ff, noop);
+        aEq(title + ': 최대 2개', maxConcurrent <= 2, true);
+        aEq(title + ': 최소 1개', maxConcurrent >= 1, true);
+      }
+
+      // CORS/네트워크 오류 메시지 구분
+      {
+        const title = 'Summarizer – 네트워크 오류';
+        const ff = () => Promise.reject(new Error('Failed to fetch'));
+        let doneNet = null;
+        await Summarizer.summarizeAll([{ responseTexts: ['x'.repeat(301)] }],
+          { preset: 'anthropic', apiKey: 'k', model: 'm', onDone: r => { doneNet = r; } }, ff, noop);
+        aEq(title + ': CORS 메시지', doneNet && doneNet.error, '브라우저에서 이 서버로 직접 연결할 수 없습니다');
+      }
+
+      // 500 등 일반 실패 카운트
+      {
+        const title = 'Summarizer – 500 실패 카운트';
+        const ff = () => Promise.resolve({ ok: false, status: 500, headers: { get: () => null } });
+        const turns = [
+          { responseTexts: ['a'.repeat(301)] },
+          { responseTexts: ['b'.repeat(301)] },
+        ];
+        let done500 = null;
+        await Summarizer.summarizeAll(turns, {
+          preset: 'anthropic', apiKey: 'k', model: 'm',
+          onDone: r => { done500 = r; },
+        }, ff, noop);
+        aEq(title + ': 에러 없음 (계속 진행)', done500 && done500.error, null);
+        aEq(title + ': 실패 2건', done500 && done500.failed, 2);
+        aEq(title + ': 완료 0건', done500 && done500.done, 0);
+      }
+
+      // 내보내기에 키 없음 + AI 요약 포함
+      {
+        const title = 'Summarizer – 내보내기';
+        const turns = [{
+          promptText: '테스트', timestamp: '2026-01-01T00:00:00.000Z',
+          stage: '구현', isDecision: false, stageModified: false,
+          responseTexts: ['x'.repeat(301)],
+          aiSummary: '이 턴에서 AI가 코드를 구현했습니다.',
+          aiSummaryModel: 'claude-haiku-5-5',
+          editedFiles: [], commits: [],
+          tokens: { input: 100, output: 50, cacheCreate: 0, cacheRead: 0 },
+          peakContext: 500, stageReason: '테스트', sessionId: 's1',
+        }];
+        const md = Exporter.toMarkdown(turns, { patterns: [] }, { applyMask: false });
+        aEq(title + ': sk- 없음', md.includes('sk-'), false);
+        aEq(title + ': AI 요약 포함', md.includes('AI 요약'), true);
+        aEq(title + ': 모델명 포함', md.includes('claude-haiku-5-5'), true);
+      }
+
+      // 비동기 결과 렌더링
+      const asyncSuites = {};
+      for (const r of ar) {
+        const suite = r.description.split(':')[0];
+        if (!asyncSuites[suite]) asyncSuites[suite] = [];
+        asyncSuites[suite].push(r);
+      }
+      for (const [suite, cases] of Object.entries(asyncSuites)) {
+        const div = document.createElement('div');
+        div.className = 'suite';
+        div.innerHTML = `<div class="suite-title">${suite}</div>`;
+        for (const c of cases) {
+          const line = document.createElement('div');
+          line.className = c.pass ? 'pass' : 'fail';
+          line.textContent = (c.pass ? '✓' : '✗') + ' ' + c.description.split(':').slice(1).join(':').trim();
+          if (!c.pass) line.textContent += `  →  expected: ${JSON.stringify(c.expected)}  got: ${JSON.stringify(c.actual)}`;
+          div.appendChild(line);
+        }
+        out.appendChild(div);
+      }
+
+      // 비동기 요약 (Node.js 에서도 출력됨)
+      const asyncFail = ar.filter(r => !r.pass).length;
+      const asyncSum = document.createElement('div');
+      asyncSum.className = 'summary';
+      asyncSum.style.color = asyncFail === 0 ? '#6a9955' : '#f44747';
+      asyncSum.textContent = `Async: ${ar.length - asyncFail} passed, ${asyncFail} failed`;
+      out.appendChild(asyncSum);
+    })();
+
+    if (typeof __registerAsyncTestsPromise !== 'undefined') {
+      __registerAsyncTestsPromise(asyncPromise);
+    }
   })();
   </script>
 </body>

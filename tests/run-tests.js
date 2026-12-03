@@ -42,10 +42,17 @@ eval(fs.readFileSync(path.join(ROOT, 'js/classifier.js'), 'utf8'));
 eval(fs.readFileSync(path.join(ROOT, 'js/diagnostics.js'), 'utf8'));
 // eslint-disable-next-line no-eval
 eval(fs.readFileSync(path.join(ROOT, 'js/export.js'), 'utf8'));
+// eslint-disable-next-line no-eval
+eval(fs.readFileSync(path.join(ROOT, 'js/summarizer.js'), 'utf8'));
+
+let _asyncTestsPromise = null;
+global.__registerAsyncTestsPromise = function (p) { _asyncTestsPromise = p; };
 
 const html = fs.readFileSync(path.join(__dirname, 'test.html'), 'utf8');
 const inlineScripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
 // eslint-disable-next-line no-eval
 eval(inlineScripts[inlineScripts.length - 1][1]);
 
-process.exit(_failCount > 0 ? 1 : 0);
+(_asyncTestsPromise instanceof Promise ? _asyncTestsPromise : Promise.resolve()).then(function () {
+  process.exit(_failCount > 0 ? 1 : 0);
+});

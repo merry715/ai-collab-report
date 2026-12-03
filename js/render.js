@@ -193,11 +193,242 @@
     el.appendChild(section);
   }
 
+  // ── AI 요약 패널 ─────────────────────────────────────────────────────────
+
+  function updateTurnAiSummary(idx, summary, model) {
+    var slot = document.getElementById('ai-slot-' + idx);
+    if (!slot) return;
+    slot.hidden = false;
+    slot.innerHTML = '';
+
+    var hd = document.createElement('div');
+    hd.className = 'body-label';
+
+    var badge = document.createElement('span');
+    badge.className = 'badge badge-ai';
+    badge.textContent = 'AI 요약';
+    hd.appendChild(badge);
+    if (model) hd.appendChild(document.createTextNode(' (' + model + ')'));
+
+    var txt = document.createElement('div');
+    txt.className = 'body-text ai-summary-text';
+    txt.textContent = summary;
+
+    slot.appendChild(hd);
+    slot.appendChild(txt);
+  }
+
+  function buildAiPanel(turns) {
+    var panel = document.createElement('div');
+    panel.className = 'ai-panel';
+
+    var hdr = document.createElement('div');
+    hdr.className = 'ai-panel-hdr';
+    var hdrTitle = document.createElement('span');
+    hdrTitle.textContent = 'AI 요약 (선택)';
+    var hdrArrow = document.createElement('span');
+    hdrArrow.className = 'ai-panel-arrow';
+    hdrArrow.textContent = '▸';
+    hdr.appendChild(hdrTitle);
+    hdr.appendChild(hdrArrow);
+
+    var body = document.createElement('div');
+    body.className = 'ai-panel-body';
+    body.hidden = true;
+
+    hdr.addEventListener('click', function () {
+      body.hidden = !body.hidden;
+      hdrArrow.textContent = body.hidden ? '▸' : '▾';
+    });
+
+    function makeLabel(text) {
+      var lbl = document.createElement('label');
+      lbl.className = 'ai-lbl';
+      lbl.textContent = text;
+      return lbl;
+    }
+
+    var row1 = document.createElement('div');
+    row1.className = 'ai-row';
+
+    var presetSel = document.createElement('select');
+    presetSel.className = 'ai-select';
+    [{ v: 'anthropic', t: 'Anthropic' }, { v: 'factchat', t: '팩트챗 게이트웨이' }].forEach(function (o) {
+      var opt = document.createElement('option');
+      opt.value = o.v;
+      opt.textContent = o.t;
+      presetSel.appendChild(opt);
+    });
+
+    var modelIn = document.createElement('input');
+    modelIn.type = 'text';
+    modelIn.className = 'ai-input ai-model';
+    modelIn.placeholder = '모델';
+    modelIn.value = window.Summarizer ? window.Summarizer.PRESETS.anthropic.defaultModel : '';
+
+    presetSel.addEventListener('change', function () {
+      if (window.Summarizer && window.Summarizer.PRESETS[presetSel.value]) {
+        modelIn.value = window.Summarizer.PRESETS[presetSel.value].defaultModel;
+      }
+    });
+
+    row1.appendChild(makeLabel('연결 방식'));
+    row1.appendChild(presetSel);
+    row1.appendChild(makeLabel('모델'));
+    row1.appendChild(modelIn);
+
+    var row2 = document.createElement('div');
+    row2.className = 'ai-row';
+
+    var keyIn = document.createElement('input');
+    keyIn.type = 'password';
+    keyIn.className = 'ai-input ai-key';
+    keyIn.placeholder = 'API 키';
+    keyIn.autocomplete = 'off';
+
+    row2.appendChild(makeLabel('API 키'));
+    row2.appendChild(keyIn);
+
+    var notice = document.createElement('div');
+    notice.className = 'ai-notice';
+    notice.textContent = '키는 이 브라우저 메모리에만 있고 저장되지 않습니다. ' +
+      '요약할 응답 내용(민감 정보 가림 후)이 선택한 서버로 전송되며, ' +
+      '사용량은 키 소유자에게 청구됩니다.';
+
+    var row3 = document.createElement('div');
+    row3.className = 'ai-row ai-controls';
+
+    var runBtn = document.createElement('button');
+    runBtn.className = 'btn-primary ai-run-btn';
+    runBtn.textContent = '요약 실행';
+
+    var progressSpan = document.createElement('span');
+    progressSpan.className = 'ai-progress';
+    progressSpan.hidden = true;
+
+    var progressTxt = document.createElement('span');
+    progressTxt.textContent = '0/0';
+
+    var cancelBtn = document.createElement('button');
+    cancelBtn.className = 'btn-secondary';
+    cancelBtn.textContent = '취소';
+
+    progressSpan.appendChild(document.createTextNode('진행: '));
+    progressSpan.appendChild(progressTxt);
+    progressSpan.appendChild(document.createTextNode(' '));
+    progressSpan.appendChild(cancelBtn);
+
+    var statusEl = document.createElement('span');
+    statusEl.className = 'ai-status';
+
+    row3.appendChild(runBtn);
+    row3.appendChild(progressSpan);
+    row3.appendChild(statusEl);
+
+    body.appendChild(row1);
+    body.appendChild(row2);
+    body.appendChild(notice);
+    body.appendChild(row3);
+
+    panel.appendChild(hdr);
+    panel.appendChild(body);
+
+    var abortCtrl = null;
+
+    cancelBtn.addEventListener('click', function () {
+      if (abortCtrl) abortCtrl.abort();
+    });
+
+    runBtn.addEventListener('click', function () {
+      if (!window.Summarizer) {
+        statusEl.textContent = 'Summarizer 모듈이 로드되지 않았습니다.';
+        statusEl.className = 'ai-status ai-err';
+        return;
+      }
+
+      var preset = presetSel.value;
+      var apiKey = keyIn.value.trim();
+      var model = modelIn.value.trim();
+
+      if (!apiKey) {
+        statusEl.textContent = 'API 키를 입력하세요.';
+        statusEl.className = 'ai-status ai-err';
+        return;
+      }
+      if (!model) {
+        statusEl.textContent = '모델 이름을 입력하세요.';
+        statusEl.className = 'ai-status ai-err';
+        return;
+      }
+
+      var eligible = window.Summarizer.summarizableTurns(turns);
+      var cnt = eligible.length;
+      var estTok = window.Summarizer.estimateInputTokens(turns);
+
+      if (cnt === 0) {
+        statusEl.textContent = '요약할 수 있는 응답(300자 이상)이 없습니다.';
+        statusEl.className = 'ai-status';
+        return;
+      }
+
+      if (!window.confirm(
+        cnt + '개 턴을 요약합니다.\n' +
+        '예상 입력 토큰: 약 ' + estTok.toLocaleString() + '개\n' +
+        'API 키 소유자에게 사용량이 청구됩니다. 계속하시겠습니까?'
+      )) return;
+
+      runBtn.disabled = true;
+      progressSpan.hidden = false;
+      progressTxt.textContent = '0/' + cnt;
+      statusEl.textContent = '';
+      statusEl.className = 'ai-status';
+
+      if (typeof AbortController !== 'undefined') {
+        abortCtrl = new AbortController();
+      }
+
+      window.Summarizer.summarizeAll(turns, {
+        preset: preset,
+        apiKey: apiKey,
+        model: model,
+        signal: abortCtrl ? abortCtrl.signal : undefined,
+        onProgress: function (done, total) {
+          progressTxt.textContent = done + '/' + total;
+        },
+        onTurnDone: function (idx, turn) {
+          updateTurnAiSummary(idx, turn.aiSummary, turn.aiSummaryModel);
+        },
+        onDone: function (result) {
+          progressSpan.hidden = true;
+          runBtn.disabled = false;
+          keyIn.value = '';
+
+          if (result && result.error) {
+            statusEl.textContent = result.error;
+            statusEl.className = 'ai-status ai-err';
+          } else {
+            var doneCnt = result.done !== undefined ? result.done : 0;
+            var failCnt = result.failed || 0;
+            var msg = '요약 완료 (' + doneCnt + '건';
+            if (failCnt > 0) msg += ', 실패 ' + failCnt + '건';
+            msg += ')';
+            statusEl.textContent = msg;
+            statusEl.className = failCnt > 0 ? 'ai-status ai-err' : 'ai-status ai-ok';
+          }
+        },
+      });
+    });
+
+    return panel;
+  }
+
   // ── 타임라인 탭 렌더링 ────────────────────────────────────────────────────
 
   function renderTimeline(turns, onStageChange) {
     var el = document.getElementById('tab-timeline');
     el.innerHTML = '';
+
+    el.appendChild(buildAiPanel(turns));
 
     // Filter buttons
     var filters = document.createElement('div');
@@ -341,6 +572,13 @@
         wrap.appendChild(txt);
       });
     }
+
+    // AI 요약 슬롯 (Summarizer가 채워줌)
+    var aiSlot = document.createElement('div');
+    aiSlot.id = 'ai-slot-' + idx;
+    aiSlot.className = 'body-section';
+    aiSlot.hidden = true;
+    body.appendChild(aiSlot);
 
     // Tools
     if (turn.tools && turn.tools.length) {
@@ -800,5 +1038,6 @@
     renderTimeline: renderTimeline,
     renderDiagnostics: renderDiagnostics,
     renderPatternBadge: renderPatternBadge,
+    updateTurnAiSummary: updateTurnAiSummary,
   };
 })();

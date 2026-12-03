@@ -485,6 +485,117 @@ code {
   margin-top: 4px;
 }
 
+/* ── AI 요약 패널 ──────────────────────────────────────────────────────────── */
+.ai-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-bottom: 16px;
+  overflow: hidden;
+}
+
+.ai-panel-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+  user-select: none;
+  color: var(--text);
+  transition: background .12s;
+}
+.ai-panel-hdr:hover { background: var(--bg); }
+
+.ai-panel-body {
+  padding: 12px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.ai-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ai-lbl {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.ai-select {
+  font-size: 13px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.ai-input {
+  font-size: 13px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+.ai-model { width: 200px; }
+.ai-key { flex: 1; min-width: 180px; max-width: 400px; }
+
+.ai-notice {
+  font-size: 11px;
+  color: var(--text-muted);
+  background: #fefce8;
+  border: 1px solid #fcd34d;
+  border-radius: 6px;
+  padding: 6px 10px;
+  line-height: 1.5;
+}
+
+.ai-controls { gap: 10px; align-items: center; }
+
+.ai-run-btn { padding: 7px 16px; font-size: 13px; align-self: auto; }
+
+.ai-progress {
+  font-size: 12px;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-status { font-size: 12px; color: var(--text-muted); }
+.ai-status.ai-err { color: #dc2626; }
+.ai-status.ai-ok  { color: #16a34a; }
+
+.badge-ai {
+  background: #7c3aed;
+  color: #fff;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.ai-summary-text {
+  font-size: 13px;
+  color: var(--text);
+  font-style: italic;
+  line-height: 1.5;
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  border-radius: 4px;
+  padding: 6px 10px;
+}
+
 /* ── 토큰 진단 탭 ──────────────────────────────────────────────────────────── */
 .diag-section {
   background: var(--surface);
