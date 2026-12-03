@@ -109,7 +109,7 @@
     var dur = formatDuration(stats.startTime, stats.endTime);
     var cache = (stats.tokens.cacheCreate || 0) + (stats.tokens.cacheRead || 0);
     var cards = [
-      { label: '기간',      main: dur.main,                     sub: dur.sub },
+      { label: '기간',      main: dur.main,                     sub: dur.sub,  compact: true },
       { label: '세션',      main: stats.sessionCount + '개',    sub: null },
       { label: '프롬프트',  main: stats.promptCount + '개',     sub: null },
       { label: '수정 파일', main: stats.fileCount + '개',       sub: null },
@@ -132,7 +132,7 @@
       lbl.textContent = c.label;
 
       var val = document.createElement('div');
-      val.className = 'stat-value';
+      val.className = c.compact ? 'stat-value stat-value--compact' : 'stat-value';
       val.textContent = c.main;
 
       card.appendChild(lbl);
