@@ -63,7 +63,7 @@
 
     var diagResult = Diagnostics.diagnose(classifiedTurns);
     Render.renderDiagnostics(classifiedTurns, diagResult);
-    Render.renderPatternBadge(diagResult.patterns.length);
+    Render.renderPatternBadge(diagResult);
 
     initExportTab(classifiedTurns, diagResult);
 

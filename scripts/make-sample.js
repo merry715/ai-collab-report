@@ -19,9 +19,15 @@ const OUTPUT = path.join(ROOT, 'samples', 'sample-session.js');
 
 // --mask 옵션으로 추가 지정한 이름들 (경로 패턴에 나타나지 않는 식별자)
 const _cliMaskNames = new Set();
+// --exclude 옵션으로 제외할 세션 ID (파일명 접두사 일치)
+const _excludeIds = new Set();
 for (let i = 2; i < process.argv.length; i++) {
   if (process.argv[i] === '--mask' && process.argv[i + 1]) {
     process.argv[i + 1].split(',').forEach(n => { const t = n.trim(); if (t) _cliMaskNames.add(t); });
+    i++;
+  }
+  if (process.argv[i] === '--exclude' && process.argv[i + 1]) {
+    process.argv[i + 1].split(',').forEach(n => { const t = n.trim(); if (t) _excludeIds.add(t); });
     i++;
   }
 }
@@ -131,7 +137,9 @@ function processEntry(entry) {
   if (!['user', 'assistant'].includes(entry.type)) return null;
 
   const base = { type: entry.type, sessionId: entry.sessionId, timestamp: entry.timestamp };
-  if (entry.isSidechain) base.isSidechain = true;
+  if (entry.isSidechain)       base.isSidechain = true;
+  if (entry.isCompactSummary)  base.isCompactSummary = true;
+  if (entry.isMeta)            base.isMeta = true;
 
   if (entry.type === 'user') {
     if (!entry.message) return null;
@@ -179,8 +187,15 @@ if (!fs.existsSync(JSONL_DIR)) {
 
 const files = fs.readdirSync(JSONL_DIR)
   .filter(f => f.endsWith('.jsonl'))
+  .filter(f => {
+    for (const id of _excludeIds) {
+      if (f.startsWith(id)) return false;
+    }
+    return true;
+  })
   .sort()
   .map(f => path.join(JSONL_DIR, f));
+if (_excludeIds.size > 0) console.log('--exclude 세션:', [..._excludeIds].join(', '));
 
 // 전역 사전 스캔: 모든 파일에서 경로 패턴으로 사용자명 추출
 for (const f of files) {

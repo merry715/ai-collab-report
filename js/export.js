@@ -140,7 +140,9 @@
 
   function toMarkdown(turns, diagResult, options) {
     const applyMask = !options || options.applyMask !== false;
-    const extraNames = applyMask ? extractAllUsernames(turns) : [];
+    const extraNames = applyMask
+      ? [...extractAllUsernames(turns), ...((options && options.extraMaskNames) || [])]
+      : [];
     const m = text => applyMask ? mask(String(text || ''), extraNames) : String(text || '');
 
     const summary = window.Parser.summarize(turns);
@@ -301,7 +303,9 @@
 
   function toHtml(turns, diagResult, options) {
     const applyMask = !options || options.applyMask !== false;
-    const extraNames = applyMask ? extractAllUsernames(turns) : [];
+    const extraNames = applyMask
+      ? [...extractAllUsernames(turns), ...((options && options.extraMaskNames) || [])]
+      : [];
     const m  = text => applyMask ? mask(String(text || ''), extraNames) : String(text || '');
     const me = text => esc(m(text));
 

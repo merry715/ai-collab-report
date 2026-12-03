@@ -22,11 +22,14 @@
     if (!start) return { main: '알 수 없음', sub: null };
     var sd = new Date(start);
     var ed = end ? new Date(end) : sd;
-    var sStr = isoDate(sd);
-    var eStr = isoDate(ed);
+    function mmdd(d) {
+      return String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    var sStr = mmdd(sd);
+    var eStr = mmdd(ed);
     return {
       main: sStr === eStr ? sStr : sStr + ' ~ ' + eStr,
-      sub: null,
+      sub: String(sd.getFullYear()),
     };
   }
 
@@ -990,7 +993,20 @@
 
   // ── 요약 탭 패턴 카드 추가 ────────────────────────────────────────────────
 
-  function renderPatternBadge(patternCount) {
+  function renderPatternBadge(diagResult) {
+    // 하위 호환: 숫자로 호출하면 패턴 종 수만 사용
+    var patternCount = typeof diagResult === 'number'
+      ? diagResult
+      : (diagResult && diagResult.patterns ? diagResult.patterns.length : 0);
+    var hitCount = 0;
+    if (typeof diagResult !== 'number' && diagResult && diagResult.patterns) {
+      var seen = {};
+      diagResult.patterns.forEach(function (p) {
+        (p.turnIndexes || []).forEach(function (i) { seen[i] = true; });
+      });
+      hitCount = Object.keys(seen).length;
+    }
+
     var existing = document.getElementById('summary-pattern-card');
     if (existing) existing.remove();
     if (patternCount === 0) return;
@@ -1011,11 +1027,11 @@
     var val = document.createElement('div');
     val.className = 'stat-value';
     val.style.color = '#dc2626';
-    val.textContent = patternCount + '개';
+    val.textContent = patternCount + '종';
 
     var sub = document.createElement('div');
     sub.className = 'stat-sub';
-    sub.textContent = '토큰 진단 탭 확인';
+    sub.textContent = hitCount > 0 ? '감지 ' + hitCount + '건' : '토큰 진단 탭 확인';
 
     card.appendChild(lbl);
     card.appendChild(val);
