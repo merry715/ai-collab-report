@@ -76,17 +76,9 @@ function main() {
     .filter(f => f.endsWith('.jsonl') && f !== CURRENT_SESSION)
     .sort();
 
-  let allTurns = [];
-  for (const fname of files) {
-    const fpath = path.join(SESSION_DIR, fname);
-    const text  = fs.readFileSync(fpath, 'utf8');
-    const { entries } = Parser.parseJsonl(text);
-    const turns = Parser.buildTurns(entries);
-    allTurns = allTurns.concat(turns);
-  }
-
-  // 시간순 정렬
-  allTurns.sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''));
+  const { turns: allTurns } = Parser.mergeSessions(
+    files.map(fname => fs.readFileSync(path.join(SESSION_DIR, fname), 'utf8'))
+  );
   const classified = Classifier.classifyTurns(allTurns);
   process.stderr.write(`JSONL: ${files.length}개 세션, ${allTurns.length}턴 분류 완료\n`);
 

@@ -255,12 +255,7 @@ eval(fs.readFileSync(path.join(ROOT, 'js/classifier.js'), 'utf8'));   // window.
 eval(fs.readFileSync(path.join(ROOT, 'js/diagnostics.js'), 'utf8')); // window.Diagnostics
 
 function getStats(jsonlTexts) {
-  let allTurns = [];
-  for (const text of jsonlTexts) {
-    const { entries } = window.Parser.parseJsonl(text);
-    allTurns = allTurns.concat(window.Parser.buildTurns(entries));
-  }
-  allTurns.sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''));
+  const { turns: allTurns } = window.Parser.mergeSessions(jsonlTexts);
   const classified = window.Classifier.classifyTurns(allTurns);
   const summary    = window.Parser.summarize(classified);
   const diag       = window.Diagnostics.diagnose(classified);

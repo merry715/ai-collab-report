@@ -1320,6 +1320,39 @@
       assertEq(`${title}: error.log → 오류 수정 아님`, c3.stage !== '오류 수정', true);
     }
 
+    // ===== Suite P12: Parser.mergeSessions – 시간순 정렬 =====
+    {
+      const title = 'Parser.mergeSessions';
+
+      // 세션 A: 늦은 타임스탬프
+      const sessionA = [
+        makeUserString('늦은 프롬프트', 'sA', '2026-06-01T10:00:00.000Z'),
+        makeAssistant('응답A', 'msg_A'),
+      ].join('\n');
+
+      // 세션 B: 이른 타임스탬프
+      const sessionB = [
+        makeUserString('이른 프롬프트', 'sB', '2026-01-01T08:00:00.000Z'),
+        makeAssistant('응답B', 'msg_B'),
+      ].join('\n');
+
+      // 순서를 뒤집어서 (A 먼저, B 나중에) mergeSessions 호출
+      const { turns, skippedLines } = Parser.mergeSessions([sessionA, sessionB]);
+      assertEq(`${title}: 2턴`, turns.length, 2);
+      assertEq(`${title}: 첫 턴이 이른 타임스탬프`, turns[0].promptText, '이른 프롬프트');
+      assertEq(`${title}: 두 번째 턴이 늦은 타임스탬프`, turns[1].promptText, '늦은 프롬프트');
+      assertEq(`${title}: skippedLines 0`, skippedLines, 0);
+
+      // 깨진 줄이 포함된 경우 skippedLines 집계
+      const sessionWithBadLine = '잘못된줄\n' + makeUserString('정상 프롬프트', 'sC', '2026-03-01T00:00:00.000Z');
+      const { skippedLines: skipped2 } = Parser.mergeSessions([sessionWithBadLine]);
+      assertEq(`${title}: 깨진 줄 집계`, skipped2, 1);
+
+      // 빈 배열 허용
+      const { turns: empty } = Parser.mergeSessions([]);
+      assertEq(`${title}: 빈 배열 → 0턴`, empty.length, 0);
+    }
+
     // ===== Render sync results =====
     const out = document.getElementById('output');
     const suites = {};

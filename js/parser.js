@@ -258,5 +258,24 @@
     };
   }
 
-  window.Parser = { parseJsonl, buildTurns, summarize };
+  /**
+   * Merge multiple JSONL texts (one per session) into a single turn array sorted by timestamp.
+   * @param {string[]} jsonlTexts
+   * @returns {{ turns: object[], skippedLines: number }}
+   */
+  function mergeSessions(jsonlTexts) {
+    var allTurns = [];
+    var totalSkipped = 0;
+    (jsonlTexts || []).forEach(function (text) {
+      var result = parseJsonl(text);
+      totalSkipped += result.skippedLines;
+      allTurns = allTurns.concat(buildTurns(result.entries));
+    });
+    allTurns.sort(function (a, b) {
+      return (a.timestamp || '').localeCompare(b.timestamp || '');
+    });
+    return { turns: allTurns, skippedLines: totalSkipped };
+  }
+
+  window.Parser = { parseJsonl, buildTurns, summarize, mergeSessions };
 })();

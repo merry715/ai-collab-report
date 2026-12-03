@@ -25,15 +25,9 @@ if (mode === '--classify') {
   eval(fs.readFileSync(path.join(__dirname, '../js/classifier.js'), 'utf8'));
   const Parser = window.Parser, Classifier = window.Classifier;
 
-  let allTurns = [];
-  let totalSkipped = 0;
-  for (const f of files) {
-    const text = fs.readFileSync(f, 'utf8');
-    const { entries, skippedLines } = Parser.parseJsonl(text);
-    totalSkipped += skippedLines;
-    allTurns = allTurns.concat(Parser.buildTurns(entries));
-  }
-  allTurns.sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''));
+  const { turns: allTurns, skippedLines: totalSkipped } = Parser.mergeSessions(
+    files.map(f => fs.readFileSync(f, 'utf8'))
+  );
   const classified = Classifier.classifyTurns(allTurns);
 
   if (totalSkipped > 0) console.log(`⚠ 건너뛴 줄: ${totalSkipped}\n`);

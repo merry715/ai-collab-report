@@ -6,21 +6,10 @@
   // ── 데이터 로드 ────────────────────────────────────────────────────────────
 
   function loadData(jsonlTexts) {
-    var allTurns = [];
-    var totalSkipped = 0;
+    var merged = Parser.mergeSessions(jsonlTexts);
+    var totalSkipped = merged.skippedLines;
 
-    jsonlTexts.forEach(function (text) {
-      var result = Parser.parseJsonl(text);
-      totalSkipped += result.skippedLines;
-      allTurns = allTurns.concat(Parser.buildTurns(result.entries));
-    });
-
-    // 시간순 정렬
-    allTurns.sort(function (a, b) {
-      return (a.timestamp || '').localeCompare(b.timestamp || '');
-    });
-
-    classifiedTurns = Classifier.classifyTurns(allTurns);
+    classifiedTurns = Classifier.classifyTurns(merged.turns);
 
     // 건너뛴 줄 안내
     var notice = document.getElementById('skipped-notice');
