@@ -45,11 +45,32 @@
   // ── git reset/revert/checkout 패턴 ─────────────────────────────────────────
   const DECISION_GIT_RE = /git\s+(reset|revert|checkout)\b/;
 
+  // ── 발견 표현 ("~해 보니", "~봤더니", "~보니까") — 이 뒤에 오는 동사는 요청 아님 ──
+  const DISCOVERY_AFTER_RE = /^\s*(?:보[니면]|봤더니|보니까)/;
+
+  // ── 커밋/푸시 직접 요청 패턴 ────────────────────────────────────────────────
+  const COMMIT_PUSH_REQUEST_RE = /(?:커밋(?:\s*하고\s*)?푸시해|커밋\s*해|푸시\s*해)\s*줘/;
+
+  // ── 오류 신호 (prevHadShellError 보조 조건) ──────────────────────────────
+  const ERROR_SIGNAL_RE = /실패|오류|에러|안\s*돼|틀려|깨져/;
+
+  // ── 검토 표현 / 수정 요청 (방향 전환 감지) ──────────────────────────────
+  const REVIEW_EXPR_RE = /보니|봤더니|확인했|확인해\s*보|결과|분석/;
+  const REVIEW_FIX_RE  = /고쳐|수정해|바꿔|고칠|남았/;
+
   // ── 커밋 해시 추출 ──────────────────────────────────────────────────────────
   const COMMIT_HASH_RE  = /\[(?:[^\]]+)\s+([0-9a-f]{7,40})\]\s+(.+)/;
   const COMMIT_HASH_RE2 = /^([0-9a-f]{7,40})\b.*?\s{2,}(.+)/;
 
   // ── 헬퍼 ────────────────────────────────────────────────────────────────────
+
+  // 영어 키워드 검사 전 파일 경로·백틱 코드 제거 (경로 속 단어 오탐 방지)
+  function stripPathsAndCode(text) {
+    return text
+      .replace(/`[^`\n]*`/g, ' ')               // `코드 블록` → 공백
+      .replace(/\S*\/\S+/g, ' ')                // slash/path 토큰 → 공백
+      .replace(/\b\w[\w.-]*\.\w{1,6}\b/g, ' '); // file.ext 형태 → 공백
+  }
 
   // 단순 포함 체크 (한국어 키워드용, 의사결정 감지에서 사용)
   function containsKeyword(text, keywords) {
@@ -84,13 +105,21 @@
     let earliest = { pos: Infinity, stage: null, verb: null };
     for (const rule of REQUEST_VERB_RULES) {
       for (const verb of rule.verbs) {
-        const pos = text.indexOf(verb);
-        if (pos !== -1 && pos < earliest.pos) {
-          earliest = { pos, stage: rule.stage, verb };
+        let searchFrom = 0;
+        while (true) {
+          const pos = text.indexOf(verb, searchFrom);
+          if (pos === -1) break;
+          if (DISCOVERY_AFTER_RE.test(text.slice(pos + verb.length))) {
+            searchFrom = pos + verb.length;
+            continue;
+          }
+          if (pos < earliest.pos) earliest = { pos, stage: rule.stage, verb };
+          break;
         }
       }
       if (rule.engRe) {
-        const m = rule.engRe.exec(text);
+        const textForEng = stripPathsAndCode(text);
+        const m = rule.engRe.exec(textForEng);
         if (m && m.index < earliest.pos) {
           earliest = { pos: m.index, stage: rule.stage, verb: m[0] };
         }
@@ -161,12 +190,21 @@
 
   function detectDecision(turn, prevTurn) {
     const reasons = [];
+    const text = turn.promptText;
 
-    const lowerText = turn.promptText.toLowerCase();
-    const matched = DECISION_KEYWORDS.filter(kw => lowerText.includes(kw.toLowerCase()));
+    // 방향 전환 키워드: 첫 문장에서만
+    const firstSent = extractFirstSentence(text).toLowerCase();
+    const matched = DECISION_KEYWORDS.filter(kw => firstSent.includes(kw.toLowerCase()));
     if (matched.length > 0) {
       reasons.push("방향 전환 표현 " + matched.map(k => "'" + k + "'").join(', '));
     }
+
+    // 검토 후 수정 패턴: 앞 두 문장
+    const twoSents = text.split(SENT_SPLIT_RE).slice(0, 2).join(' ');
+    if (REVIEW_EXPR_RE.test(twoSents) && REVIEW_FIX_RE.test(twoSents)) {
+      reasons.push('검토 후 수정 요청');
+    }
+
     if (prevTurn && prevTurn.interrupted) {
       reasons.push('직전 턴 중단');
     }
@@ -231,9 +269,14 @@
       return { stage: verbResult.stage, stageReason: '요청 동사 "' + verbResult.verb + '"' };
     }
 
-    // 동사 없을 때: 셸 명령 실패 → 오류 수정
-    if (prevHadShellError) {
-      return { stage: '오류 수정', stageReason: '직전 턴 셸 명령 실패(is_error)' };
+    // 동사 없을 때: 셸 명령 실패 + 오류 표현 → 오류 수정
+    if (prevHadShellError && ERROR_SIGNAL_RE.test(text)) {
+      return { stage: '오류 수정', stageReason: '직전 턴 셸 명령 실패(is_error) + 오류 표현' };
+    }
+
+    // 커밋/푸시 직접 요청 → 기타
+    if (COMMIT_PUSH_REQUEST_RE.test(text)) {
+      return { stage: '기타', stageReason: '커밋/푸시 요청' };
     }
 
     // 행동 신호 fallback

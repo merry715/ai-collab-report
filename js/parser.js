@@ -21,6 +21,7 @@
 
   // Returns true | 'interrupted' | 'userCommand' | false
   function isRealPrompt(entry) {
+    if (entry.isCompactSummary) return false;
     if (entry.isSidechain || entry.isMeta) return false;
     if (entry.type !== 'user' || !entry.message || entry.message.role !== 'user') return false;
 

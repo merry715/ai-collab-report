@@ -1,0 +1,33 @@
+﻿id,session,prompt,my_stage,my_decision
+1,9ce367f8,CLAUDE.md와 docs/PRD.md를 추가했어. Step 0을 마무리해 줘.,구현,아니오
+2,9ce367f8,CLAUDE.md와 docs/PRD.md를 추가했어. Step 0을 마무리해 줘.,구현,아니오
+3,9ce367f8,확인했어. 커밋하고 푸시해 줘.,기타,아니오
+4,76418dc6,"Step 1을 진행해 줘. docs/PRD.md에서는 ""분석 규칙""의 ""입력 데이터""와 ""턴 나누기"" 부분만 읽어.",구현,아니오
+5,76418dc6,커밋 전에 세 가지 고쳐 줘.,오류 수정,아니오
+6,76418dc6,테스트 35개 모두 통과 확인했어. 커밋하고 푸시해 줘.,기타,아니오
+7,d2339429,"Step 2를 진행해 줘. docs/PRD.md에서는 ""분석 규칙""의 ""단계 분류""와 ""커밋과 파일 연결"", ""핵심 기능""의 F-06만 읽어.",구현,아니오
+8,d2339429,"labels.csv를 보니 30개 중 13개가 git add, git status, git push, claude -c 같은 명령어야. 두 가지 확인하고 고쳐 줘.",오류 수정,예
+9,d2339429,"16개로 진행할게. 지금까지 작업을 ""Step 2: 단계 분류, 커밋 연결, 의사결정 감지 구현""으로 커밋하고 푸시해 줘. labels.csv는 라벨을 채운 뒤에 따로 커밋할 거야.",기타,예
+10,d2339429,docs/eval/labels.csv의 my_label을 채웠어. 분류 규칙을 개선하고 일치율을 기록해 줘.,기타,예
+11,d2339429,결과 확인했어. 커밋 전에 하나만 고쳐 줘.,오류 수정,예
+12,d2339429,This session is being continued from a previous conversation that ran out of context. The summary below covers the earli…,제외(압축 요약),제외(압축 요약)
+13,003ea3b1,"Step 3을 진행해 줘. docs/PRD.md에서는 ""화면 구성""과 ""핵심 기능""의 F-01, F-02, F-03, F-07만 읽어. 토큰 진단(F-04)과 내보내기(F-05)는 다음 Step이니 탭 자리만 만들어…",구현,아니오
+14,003ea3b1,브라우저에서 확인해 보니 고칠 게 있어. 이것부터 고쳐 줘.,오류 수정,예
+15,003ea3b1,실제 세션 4개(~/.claude/projects/ 아래 이 프로젝트 폴더의 .jsonl 전부)를 넣어 보니 두 가지가 틀려. 고치기 전에 원인부터 확인해 줘.,오류 수정,예
+16,003ea3b1,원인 분석 좋아. 이렇게 고쳐 줘.,오류 수정,예
+17,003ea3b1,This session is being continued from a previous conversation that ran out of context. The summary below covers the earli…,제외(압축 요약),제외(압축 요약)
+18,003ea3b1,확인했어. 커밋 전에 정리해 줘.,기타,아니오
+19,003ea3b1,"좋아, 두 커밋 모두 진행하고 푸시해 줘.",기타,아니오
+20,3f1f4a79,"Step 4를 진행해 줘. docs/PRD.md에서는 ""분석 규칙""의 ""토큰 낭비 진단""과 ""화면 구성""의 4번만 읽어.",구현,아니오
+21,3f1f4a79,확인해 보니 세 가지를 고쳐야 해.,오류 수정,예
+22,3f1f4a79,직접 테스트를 돌려 보니 2개가 실패해. 고쳐 줘.,오류 수정,예
+23,3f1f4a79,This session is being continued from a previous conversation that ran out of context. The summary below covers the earli…,제외(압축 요약),제외(압축 요약)
+24,3f1f4a79,"확인했어. ""Step 4: 토큰 낭비 진단과 그래프 구현""으로 커밋하고 푸시해 줘.",기타,아니오
+25,146dd86e,"Step 5를 진행해 줘. docs/PRD.md에서는 ""핵심 기능""의 F-05, F-08, F-09와 ""화면 구성""의 5번만 읽어.",구현,아니오
+26,146dd86e,확인해 보니 커밋 전에 고칠 게 있어.,오류 수정,예
+27,146dd86e,This session is being continued from a previous conversation that ran out of context. The summary below covers the earli…,제외(압축 요약),제외(압축 요약)
+28,146dd86e,직접 확인해 보니 아직 두 가지가 남았어. 커밋하지 말고 고쳐 줘.,오류 수정,예
+29,146dd86e,"확인했어. ""Step 5: 내보내기, 민감 정보 가리기, 실제 세션 샘플 데이터""로 커밋하고 푸시해 줘.",기타,아니오
+30,4dcf224f,"Step 6을 진행해 줘. docs/PRD.md에서는 ""핵심 기능""의 F-10만 읽어.",구현,아니오
+31,4dcf224f,확인했어. 두 가지만 고쳐 줘.,오류 수정,예
+32,4dcf224f,"Step 6 수정 내용(177개 테스트 통과)을 ""Step 6: Claude API로 AI 응답 요약 (선택 기능)""으로 커밋하고 푸시해 줘. 실제 API 호출은 팩트챗 계정 문제로 아직 확인하지 못했어. 커밋 메시…",기타,예
