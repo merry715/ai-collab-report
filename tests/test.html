@@ -1399,7 +1399,7 @@
       function fakeOk(text) {
         return () => Promise.resolve({
           ok: true, status: 200,
-          json: () => Promise.resolve({ content: [{ text }] }),
+          json: () => Promise.resolve({ content: [{ type: 'text', text }] }),
           headers: { get: () => null },
         });
       }
@@ -1436,6 +1436,70 @@
         await Summarizer.summarizeAll(turns, { preset: 'factchat', apiKey: 'my-key', model: 'claude-haiku-5-5' }, ff, noop);
         aEq(title + ': URL', calledUrl, 'https://api.baze.co/v1/gateway/claude/v1/messages/');
         aEq(title + ': x-api-key 인증', calledHeaders['x-api-key'], 'my-key');
+      }
+
+      // thinking 블록이 앞에 오고 text 블록이 뒤에 오는 응답
+      {
+        const title = 'Summarizer – thinking+text 블록';
+        const ff = () => Promise.resolve({
+          ok: true, status: 200,
+          headers: { get: () => null },
+          json: () => Promise.resolve({
+            stop_reason: 'end_turn',
+            content: [
+              { type: 'thinking', thinking: '내부 추론' },
+              { type: 'text', text: '요약 결과입니다' },
+            ],
+          }),
+        });
+        const turns = [{ responseTexts: ['x'.repeat(301)] }];
+        await Summarizer.summarizeAll(turns, { preset: 'anthropic', apiKey: 'k', model: 'm' }, ff, noop);
+        aEq(title + ': text 블록만 추출', turns[0].aiSummary, '요약 결과입니다');
+      }
+
+      // text 블록 없는 응답 → 실패로 집계
+      {
+        const title = 'Summarizer – text 블록 없음(실패)';
+        const ff = () => Promise.resolve({
+          ok: true, status: 200,
+          headers: { get: () => null },
+          json: () => Promise.resolve({
+            stop_reason: 'end_turn',
+            content: [{ type: 'thinking', thinking: '추론만 있음' }],
+          }),
+        });
+        const turns = [{ responseTexts: ['x'.repeat(301)] }];
+        let doneResult = null;
+        await Summarizer.summarizeAll(turns, { preset: 'anthropic', apiKey: 'k', model: 'm', onDone: r => { doneResult = r; } }, ff, noop);
+        aEq(title + ': aiSummary 없음', turns[0].aiSummary, undefined);
+        aEq(title + ': failed 1', doneResult && doneResult.failed, 1);
+        aEq(title + ': done 0', doneResult && doneResult.done, 0);
+      }
+
+      // stop_reason: max_tokens → 끝에 "…" 붙음
+      {
+        const title = 'Summarizer – max_tokens 잘린 응답';
+        const ff = () => Promise.resolve({
+          ok: true, status: 200,
+          headers: { get: () => null },
+          json: () => Promise.resolve({
+            stop_reason: 'max_tokens',
+            content: [{ type: 'text', text: '요약이 잘렸습니다' }],
+          }),
+        });
+        const turns = [{ responseTexts: ['x'.repeat(301)] }];
+        await Summarizer.summarizeAll(turns, { preset: 'anthropic', apiKey: 'k', model: 'm' }, ff, noop);
+        aEq(title + ': 끝에 … 붙음', turns[0].aiSummary, '요약이 잘렸습니다…');
+      }
+
+      // 요청 본문에 thinking: { type: "disabled" } 포함
+      {
+        const title = 'Summarizer – thinking disabled 요청';
+        let sentBody;
+        const ff = (url, o) => { sentBody = JSON.parse(o.body); return fakeOk('요약')(); };
+        const turns = [{ responseTexts: ['x'.repeat(301)] }];
+        await Summarizer.summarizeAll(turns, { preset: 'anthropic', apiKey: 'k', model: 'm' }, ff, noop);
+        aEq(title + ': thinking.type === disabled', sentBody.thinking && sentBody.thinking.type, 'disabled');
       }
 
       // mask 적용

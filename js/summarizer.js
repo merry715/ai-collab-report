@@ -24,7 +24,7 @@
   };
 
   var MIN_CHARS = 300;
-  var MAX_TOKENS = 200;
+  var MAX_TOKENS = 300;
   var CONCURRENCY = 2;
   var MAX_RETRIES = 3;
   var BASE_DELAY = 2000;
@@ -55,6 +55,7 @@
     return JSON.stringify({
       model: model,
       max_tokens: MAX_TOKENS,
+      thinking: { type: 'disabled' },
       messages: [{
         role: 'user',
         content: 'AI 협업 세션에서 AI가 다음 응답에서 무엇을 했는지 한국어 1~2문장으로 요약해 줘.\n\n' + masked,
@@ -101,8 +102,10 @@
     }
 
     var json = await resp.json();
-    return (json.content && json.content[0] && json.content[0].text)
-      ? json.content[0].text.trim() : '';
+    var textBlock = (json.content || []).find(function (b) { return b.type === 'text'; });
+    var result = textBlock ? textBlock.text.trim() : '';
+    if (json.stop_reason === 'max_tokens' && result) result += '…';
+    return result;
   }
 
   async function summarizeAll(turns, opts, fetchFn, waitFn) {
@@ -139,12 +142,16 @@
             opts.preset, opts.apiKey, opts.model, text,
             opts.signal, fetchFn, 0, waitFn, extraNames
           );
-          item.turn.aiSummary = summary;
-          item.turn.aiSummaryModel = opts.model;
-          successCount++;
+          if (!summary) {
+            failedCount++;
+          } else {
+            item.turn.aiSummary = summary;
+            item.turn.aiSummaryModel = opts.model;
+            successCount++;
+            if (opts.onTurnDone) opts.onTurnDone(item.idx, item.turn);
+          }
           completed++;
           if (opts.onProgress) opts.onProgress(completed, total);
-          if (opts.onTurnDone) opts.onTurnDone(item.idx, item.turn);
         } catch (err) {
           if (err && err.name === 'AbortError') { aborted = true; return; }
           if (err && (err.type === 'auth' || err.type === 'network')) {
