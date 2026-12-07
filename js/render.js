@@ -256,7 +256,7 @@
 
     var presetSel = document.createElement('select');
     presetSel.className = 'ai-select';
-    [{ v: 'anthropic', t: 'Anthropic' }, { v: 'factchat', t: '팩트챗 게이트웨이' }].forEach(function (o) {
+    [{ v: 'anthropic', t: 'Anthropic' }, { v: 'factchat', t: '팩트챗(BAZE) 게이트웨이' }].forEach(function (o) {
       var opt = document.createElement('option');
       opt.value = o.v;
       opt.textContent = o.t;

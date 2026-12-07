@@ -1433,9 +1433,9 @@
         let calledUrl, calledHeaders;
         const ff = (url, o) => { calledUrl = url; calledHeaders = o.headers; return fakeOk('요약')(); };
         const turns = [{ responseTexts: ['b'.repeat(301)] }];
-        await Summarizer.summarizeAll(turns, { preset: 'factchat', apiKey: 'my-key', model: 'claude-haiku-4-5-20251001' }, ff, noop);
-        aEq(title + ': URL', calledUrl, 'https://factchat-cloud.mindlogic.ai/v1/gateway/claude/v1/messages');
-        aEq(title + ': Bearer 인증', calledHeaders['Authorization'], 'Bearer my-key');
+        await Summarizer.summarizeAll(turns, { preset: 'factchat', apiKey: 'my-key', model: 'claude-haiku-5-5' }, ff, noop);
+        aEq(title + ': URL', calledUrl, 'https://api.baze.co/v1/gateway/claude/v1/messages/');
+        aEq(title + ': x-api-key 인증', calledHeaders['x-api-key'], 'my-key');
       }
 
       // mask 적용

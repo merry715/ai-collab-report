@@ -10,10 +10,10 @@
       extraHeaders: { 'anthropic-dangerous-direct-browser-access': 'true' },
     },
     factchat: {
-      url: 'https://factchat-cloud.mindlogic.ai/v1/gateway/claude/v1/messages',
-      authHeader: 'Authorization',
-      authPrefix: 'Bearer ',
-      defaultModel: 'claude-haiku-4-5-20251001',
+      url: 'https://api.baze.co/v1/gateway/claude/v1/messages/',
+      authHeader: 'x-api-key',
+      authPrefix: '',
+      defaultModel: 'claude-haiku-5-5',
       extraHeaders: {},
     },
   };
